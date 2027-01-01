@@ -126,8 +126,8 @@
 },
 "01089": {
 "name": "Madison",
-"url": "https://services7.arcgis.com/y6YW10u0XkJDr4YY/arcgis/rest/services/Parcels_North_Alabama/FeatureServer/3",
-"copy": 1
+"url": "https://web6.kcsgis.com/kcsgis/rest/services/Madison/Madison_Public_ISV/MapServer/185",
+"own": "PropertyOwner"
 },
 "01101": {
 "name": "Montgomery",
@@ -139,5 +139,170 @@
 "name": "Tuscaloosa",
 "url": "https://services9.arcgis.com/Q5V2C5fEuDrI64Ui/arcgis/rest/services/E911Online2Temp/FeatureServer/37",
 "copy": 1
+},
+"01063": {
+"name": "Greene",
+"url": "https://services8.arcgis.com/XI1FxP9uZwSBSNV8/arcgis/rest/services/GreeneAL_Service/FeatureServer/5"
+},
+"01087": {
+"name": "Macon",
+"url": "https://services7.arcgis.com/THz1mnjmEtkl0fFw/arcgis/rest/services/MaconAL_Service/FeatureServer/13",
+"own": "OWNERNAME"
+},
+"01117": {
+"name": "Shelby",
+"url": "https://services7.arcgis.com/rlLdOn8r3xxx5WJs/arcgis/rest/services/Parcels_view_/FeatureServer/0"
+},
+"01127": {
+"name": "Walker",
+"url": "https://services6.arcgis.com/AlyKLdp5jlmVkpxP/arcgis/rest/services/Parcels_2026/FeatureServer/1",
+"copy": 1,
+"id": "FID"
+},
+"01017": {
+"name": "Chambers",
+"url": "https://services7.arcgis.com/y6YW10u0XkJDr4YY/arcgis/rest/services/Chambers_Parcels/FeatureServer/0",
+"copy": 1
+},
+"01045": {
+"name": "Dale",
+"url": "https://services7.arcgis.com/aWNHrwSCmXB7mEnp/arcgis/rest/services/DaleAL/FeatureServer/0",
+"copy": 1,
+"id": "OID"
+},
+"01081": {
+"name": "Lee",
+"url": "https://services7.arcgis.com/aWNHrwSCmXB7mEnp/arcgis/rest/services/LeeAL_Parcels/FeatureServer/0",
+"copy": 1
+},
+"01057": {
+"name": "Fayette",
+"url": "https://services2.arcgis.com/Z4oonA9tfgNvnlIk/arcgis/rest/services/Fayette_County_Parcels/FeatureServer/1",
+"copy": 1,
+"own": "OWN1"
+},
+"01067": {
+"name": "Henry",
+"url": "https://services6.arcgis.com/D9ueyLZWrpjIBwr4/arcgis/rest/services/Henry_Parcels/FeatureServer/0",
+"copy": 1
+},
+"01025": {
+"name": "Clarke",
+"view": "https://www.alabamagis.com/Clarke/"
+},
+"01123": {
+"name": "Tallapoosa",
+"view": "https://www.alabamagis.com/Tallapoosa/"
+},
+"01075": {
+"name": "Lamar",
+"view": "https://www.alabamagis.com/Lamar/"
+},
+"01105": {
+"name": "Perry",
+"view": "https://www.alabamagis.com/Perry/"
+},
+"01111": {
+"name": "Randolph",
+"view": "https://isv.kcsgis.com/al.randolph_revenue/"
+},
+"01085": {
+"name": "Lowndes",
+"view": "https://www.alabamagis.com/Lowndes/"
+},
+"01113": {
+"name": "Russell",
+"view": "https://www.alabamagis.com/Russell/"
+},
+"01041": {
+"name": "Crenshaw",
+"view": "https://www.alabamagis.com/Crenshaw/"
+},
+"01035": {
+"name": "Conecuh",
+"view": "https://www.alabamagis.com/Conecuh/"
+},
+"01013": {
+"name": "Butler",
+"view": "https://www.alabamagis.com/Butler/"
+},
+"01021": {
+"name": "Chilton",
+"view": "https://www.alabamagis.com/Chilton/"
+},
+"01005": {
+"name": "Barbour",
+"view": "https://www.alabamagis.com/Barbour/"
+},
+"01053": {
+"name": "Escambia",
+"view": "https://www.alabamagis.com/Escambia/"
+},
+"01015": {
+"name": "Calhoun"
+},
+"01129": {
+"name": "Washington",
+"view": "https://www.alabamagis.com/Washington/"
+},
+"01037": {
+"name": "Coosa",
+"view": "https://www.alabamagis.com/Coosa/"
+},
+"01007": {
+"name": "Bibb",
+"view": "https://www.alabamagis.com/Bibb/"
+},
+"01047": {
+"name": "Dallas",
+"view": "https://dallascountyal.maps.arcgis.com/apps/webappviewer/index.html?id=747eebce86fe460a88a0dbb29f828560"
+},
+"01093": {
+"name": "Marion",
+"view": "https://www.alabamagis.com/Marion/"
+},
+"01131": {
+"name": "Wilcox",
+"view": "https://www.alabamagis.com/Wilcox/"
+},
+"01029": {
+"name": "Cleburne",
+"view": "https://www.alabamagis.com/Cleburne/"
+},
+"01091": {
+"name": "Marengo",
+"view": "https://www.alabamagis.com/Marengo/"
+},
+"01119": {
+"name": "Sumter",
+"view": "https://www.alabamagis.com/Sumter/"
+},
+"01109": {
+"name": "Pike",
+"view": "https://www.alabamagis.com/Pike/"
+},
+"01061": {
+"name": "Geneva",
+"view": "https://www.alabamagis.com/Geneva/"
+},
+"01027": {
+"name": "Clay",
+"view": "https://www.alabamagis.com/Clay/"
+},
+"01039": {
+"name": "Covington",
+"view": "https://www.alabamagis.com/Covington/"
+},
+"01099": {
+"name": "Monroe",
+"view": "https://monroe.capturecama.com/"
+},
+"01023": {
+"name": "Choctaw",
+"view": "https://www.alabamagis.com/Choctaw/"
+},
+"01107": {
+"name": "Pickens",
+"view": "https://www.alabamagis.com/Pickens/"
 }
 }

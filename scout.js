@@ -174,14 +174,24 @@ async function features(layer, g, fields, ms) {
 const linesOf = f => !f.geometry ? [] : f.geometry.type === "MultiLineString" ? f.geometry.coordinates : f.geometry.type === "LineString" ? [f.geometry.coordinates] : [];
 const ringsOf = f => !f.geometry ? [] : f.geometry.type === "MultiPolygon" ? f.geometry.coordinates.map(p => p[0]) : f.geometry.type === "Polygon" ? [f.geometry.coordinates[0]] : [];
 
-async function gather(g, lat, lon, say) {
-  const TW = "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer/";
-  const missing = [], opt = (p, label) => p.then(v => (say(label), v), () => (missing.push(label), null));
+// Use the main source, but start the backup if it fails or hasn't answered in `ms`. First good answer wins.
+function hedge(main, ms, backup) {
+  return Promise.any([main, Promise.race([main.then(() => new Promise(() => {}), () => {}), new Promise(r => setTimeout(r, ms))]).then(backup)]);
+}
+// Census roads, or the USGS copy if Census fails or is slow. Resolves { paved, local }.
+function roadsFrom(g) {
+  const from = async (base, paved, local) => { const all = await Promise.all([...paved, ...local].map(i => features(base + i, g, "OBJECTID", 14000))); return { paved: all.slice(0, paved.length).flat(), local: all.slice(paved.length).flat() }; };
+  const census = from("https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer/", [2, 6], [8]);
+  return hedge(census, 4000, () => from("https://carto.nationalmap.gov/arcgis/rest/services/transportation/MapServer/", [29, 30], [31, 32, 33]));
+}
+async function gather(g, lat, lon, tell) {
+  const wait = new Set(["terrain", "vegetation", "tree height", "recent clearcuts", "roads", "houses"]), say = label => { wait.delete(label); if (wait.size) tell([...wait].join(", ")); };
+  const missing = [], opt = (p, label) => p.then(v => (say(label), v), () => (missing.push(label), say(label), null));
   const need = (p, label) => p.then(v => (say(label), v), () => { throw new Error(`Couldn't load ${label} for this spot. Check your signal and try again.`); });
   const [dem, evt, evh, loss, roads, buildings] = await Promise.all([
-    need(demUSGS(g).catch(() => demTiles(g)), "terrain"), need(landfire(g, "EVT"), "vegetation"), need(landfire(g, "EVH"), "tree height"),
+    need(hedge(demUSGS(g), 7000, () => demTiles(g)), "terrain"), need(landfire(g, "EVT"), "vegetation"), need(landfire(g, "EVH"), "tree height"),
     opt(forestLoss(g, lat, lon), "recent clearcuts"),
-    opt(Promise.all([2, 6, 8].map(i => features(TW + i, g, "OBJECTID", 20000))), "roads"),
+    opt(roadsFrom(g), "roads"),
     opt(features("https://services2.arcgis.com/FiaPA4ga0iQKduv3/arcgis/rest/services/USA_Structures_View/FeatureServer/0", g, "OBJECTID", 30000), "houses"),
   ]);
   return { dem, evt, evh, loss, roads, buildings, missing };
@@ -208,7 +218,7 @@ function analyze(g, inp, req, evtMap, seasonYear) {
 
   // people + property
   const paved = new Uint8Array(N), local = new Uint8Array(N), house = new Uint8Array(N), inside = new Uint8Array(N);
-  if (inp.roads) { inp.roads.slice(0, 2).forEach(fs => fs.forEach(f => burnLines(g, linesOf(f), paved))); inp.roads[2].forEach(f => burnLines(g, linesOf(f), local)); }
+  if (inp.roads) { inp.roads.paved.forEach(f => burnLines(g, linesOf(f), paved)); inp.roads.local.forEach(f => burnLines(g, linesOf(f), local)); }
   if (inp.buildings) for (const f of inp.buildings) for (const ring of ringsOf(f)) { burnLines(g, [ring], house); burnPoly(g, [ring], house); }
   if (req.polys) for (const rings of req.polys) burnPoly(g, rings, inside);
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) { const near = Math.hypot(r - (n - 1) / 2, c - (n - 1) / 2) * CELL <= req.radius; if (!near) inside[r * n + c] = 0; else if (!req.polys) inside[r * n + c] = 1; }
@@ -248,8 +258,24 @@ function analyze(g, inp, req, evtMap, seasonYear) {
   }
   const move = gauss(dens.map(Math.log1p), n, px(16));
 
+  // Field entry: simulated trips from cover out into open ground to feed. Where each trip first steps into the open is
+  // where a hunter sees deer "come out". Field corners collect the most, because woods funnel to them from two sides.
+  const open = bit(i => field[i] || age[i] < 3), dWood = distTo(bit(i => !open[i]), n), enter = new Float32Array(N), feed = [];
+  for (let i = 0; i < N; i++) if (open[i] && dWood[i] >= 24 && isFinite(base[i])) feed.push(i);
+  if (feed.length > 60) {
+    const cw = new Float64Array(N); let ct = 0; for (let i = 0; i < N; i++) cw[i] = ct += !open[i] && isFinite(base[i]) ? (cover[i] * (.6 + .4 * quiet(i))) ** 2 : 0;
+    const walk = arr(i => open[i] ? base[i] / (field[i] ? 2.5 : 1) : base[i]);  // at dusk deer will step into the open
+    if (ct) for (let run = 0; run < 4; run++) {
+      const noise = gauss(arr(() => Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand())), n, 6), sd = Math.sqrt(noise.reduce((q, v) => q + v * v, 0) / N) || 1;
+      const { cum, from } = dijkstra(arr(i => walk[i] * Math.exp(.35 * noise[i] / sd)), n, feed, 120);
+      for (let k = 0; k < 4000; k++) { const u = rand() * ct; let lo = 0, hi = N - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (cw[m] > u) hi = m; else lo = m + 1; }
+        if (!isFinite(cum[lo])) continue; for (let j = lo; j >= 0; j = from[j]) if (open[j]) { enter[j]++; break; } }
+    }
+  }
+  const spill = gauss(enter, n, px(28)), seen = arr(i => open[i] && inside[i] ? spill[i] : 0);  // deer mill around near where they step out
+
   // stand score
-  const margin = req.polys ? 37 : 0;  // ~40 yd inside a known line
+  const margin = req.polys && !req.approx ? 37 : 0;  // ~40 yd inside a known line
   const ok = bit(i => inside[i] && dOut[i] >= margin && !water[i] && !is(i, "developed") && !bluff[i] && dRoad[i] >= 70 && dHouse[i] >= 137 && !(field[i] && dWoods[i] > 16));
   const acre = CELL * CELL / 4046.86, count = a => a.reduce((s, v) => s + v, 0), acres = count(inside) * acre, usable = count(ok) * acre;
   const mix = { woods: 0, pine: 0, field: 0, other: 0 }; for (let i = 0; i < N; i++) if (inside[i]) mix[is(i, "oak", "mesic_hw", "riparian") ? "woods" : is(i, "pine", "plantation", "mixed") ? "pine" : field[i] ? "field" : "other"]++;
@@ -263,6 +289,23 @@ function analyze(g, inp, req, evtMap, seasonYear) {
   const want = clip(Math.round(acres / 25) + 2, 3, 10), sp = px(acres < 60 ? 120 : 180), left = Float32Array.from(score), pins = []; let top = 0;
   while (pins.length < want) { let b = 0; for (let i = 1; i < N; i++) if (left[i] > left[b]) b = i; if (!pins.length) top = left[b]; if (!(left[b] > .3 * top) || !top) break;
     pins.push(b); const y = (b / n) | 0, x = b % n; for (let r = Math.max(0, Math.ceil(y - sp)); r <= Math.min(n - 1, y + sp); r++) for (let c = Math.max(0, Math.ceil(x - sp)); c <= Math.min(n - 1, x + sp); c++) if (Math.hypot(r - y, c - x) <= sp) left[r * n + c] = 0; }
+  // Long-view boxes: open ground that can watch the most field entry inside 300 yd. Woods and rises block the view.
+  const RANGE = 274, okV = bit(i => inside[i] && open[i] && dOut[i] >= Math.max(margin, 24) && dRoad[i] >= 70 && dHouse[i] >= 137), far = d => d < 30 ? 0 : d < 60 ? (d - 30) / 30 : d <= 150 ? 1 : 1 - .5 * (d - 150) / (RANGE - 150);
+  const look = (i, fn) => { const y = (i / n) | 0, x = i % n, eye = dem[i] + 3.5; for (let a = 0; a < 360; a += 3) { const sx = Math.sin(a * Math.PI / 180), sy = -Math.cos(a * Math.PI / 180); let top = -1e9;
+    for (let d = CELL; d <= RANGE; d += CELL) { const X = Math.round(x + sx * d / CELL), Y = Math.round(y + sy * d / CELL); if (X < 0 || Y < 0 || X >= n || Y >= n) break; const j = Y * n + X; if (!open[j] || house[j]) break;
+      const t = (dem[j] + 1 - eye) / d; if (t >= top - 1e-4) fn(j, d, a, d / CELL * (3 * Math.PI / 180)); top = Math.max(top, (dem[j] - eye) / d); } } };
+  const views = [], cand = []; let vTop = 0;
+  if (feed.length > 60) {
+    for (let y = 0; y < n; y += 2) for (let x = 0; x < n; x += 2) { const i = y * n + x; if (okV[i]) { let ac = 0; look(i, (j, d, a, w) => { ac += w; }); if (ac * acre >= 4) cand.push([i, Infinity]); } }
+    const left = Float32Array.from(seen), cap = clip(Math.round(count(bit(i => open[i] && inside[i])) * acre / 30) + 1, 1, 5), worth = i => { let q = 0; look(i, (j, d, a, w) => { q += left[j] * far(d) * w; }); return q; };
+    while (views.length < cap && cand.length) {  // lazy greedy: each box is worth only the entry ground earlier boxes don't already cover
+      for (;;) { cand.sort((p, q) => q[1] - p[1]); const top = cand[0]; if (top[2] === views.length) break; for (const c of cand) if (c[1] >= (cand.find(z => z[2] === views.length)?.[1] ?? 0) && c[2] !== views.length) { c[1] = worth(c[0]); c[2] = views.length; } }
+      const [i, q] = cand.shift(); if (!vTop) vTop = q; if (!(q > .18 * vTop)) break;
+      views.push([i, q / vTop]); for (let k = cand.length - 1; k >= 0; k--) if (Math.hypot((cand[k][0] % n) - (i % n), ((cand[k][0] / n) | 0) - ((i / n) | 0)) * CELL < 200) cand.splice(k, 1);
+      look(i, (j, d) => { left[j] *= 1 - .9 * Math.min(1, far(d) * 1.2); });
+    }
+  }
+
   const mv = []; for (let i = 0; i < N; i++) if (ok[i]) mv.push(move[i]); const m97 = pctl(mv, 97), m85 = pctl(mv, 85);
 
   const around = (i, rad, fn) => { const y = (i / n) | 0, x = i % n, k = Math.ceil(px(rad)); for (let r = Math.max(0, y - k); r <= Math.min(n - 1, y + k); r++) for (let c = Math.max(0, x - k); c <= Math.min(n - 1, x + k); c++) { const d = Math.hypot(r - y, c - x) * CELL; if (d <= rad) fn(r * n + c, d, (Math.atan2(c - x, y - r) * 180 / Math.PI + 360) % 360); } };
@@ -287,7 +330,7 @@ function analyze(g, inp, req, evtMap, seasonYear) {
     const pk = sec.indexOf(Math.max(...sec)); if (sec[pk] > 0) { let lo = pk, hi = pk; const S = k => sec[(k + 32) % 16]; while (hi - lo < 5 && S(lo - 1) >= .45 * sec[pk]) lo--; while (hi - lo < 5 && S(hi + 1) >= .45 * sec[pk]) hi++;
       const start = (lo * 22.5 + 360) % 360, width = (hi - lo + 1) * 22.5, inC = a => ((a - start) % 360 + 360) % 360 <= width; let sw = 0, sd = 0; for (const v of ring) if (inC(v[2])) { sw += v[3]; sd += v[3] * v[1]; }
       const warn = [], hit = (mask, label) => { let b = null; around(i, 274, (j, d, a) => { if (mask[j] && inC(a) && (b == null || d < b)) b = d; }); if (b != null) warn.push(`${label} ${yd(b)} out in the shot direction`); };
-      if (req.polys) hit(bit2(inside), "Property line"); hit(house, "House or building"); hit(paved, "Road"); hit(local, "Road");
+      if (req.polys && !req.approx) hit(bit2(inside), "Property line"); hit(house, "House or building"); hit(paved, "Road"); hit(local, "Road");
       const uniq = warn.filter((w, k) => warn.findIndex(x => x.split(" ")[0] === w.split(" ")[0]) === k);
       shot = { start: Math.round(start), end: Math.round(start + width) % 360, width, center: Math.round(start + width / 2) % 360, dir: width > 22.5 ? `${b16(start + 11.25)}–${b16(start + width - 11.25)}` : b16(start + width / 2), dist_yd: Math.round((sw ? sd / sw : 60) * M2YD / 5) * 5, warn: uniq }; cautions.push(...uniq); }
     if (near[i] > .64) cautions.push("Heavy cover right at the stand: slip in quietly or you'll bump bedded deer");
@@ -295,11 +338,23 @@ function analyze(g, inp, req, evtMap, seasonYear) {
     return { type: "Feature", geometry: { type: "Point", coordinates: [+lo.toFixed(6), +la.toFixed(6)] }, properties: { rank, score: +score[i].toFixed(3), walk_mi: null, private: true, approach: bd == null ? null : b8(bd + 180),
       best_wind: bd == null ? [] : [b8(bd - 45), b8(bd), b8(bd + 45)], bedding_dir: bd == null ? null : b8(bd), bed_deg: bd == null ? null : Math.round(bd), bed_uphill: hill, thermal, reasons, cautions, elev_ft: Math.round(dem[i] * 3.281), shot } };
   };
-  const bit2 = m => bit(i => !m[i]);
-  const feats = pins.map((i, k) => describe(i, k + 1));
-  const any = bit(() => 1);
+  const bit2 = m => bit(i => !m[i]), notIn = bit2(inside);
+  const describeView = (i, q) => {
+    const sec = new Float64Array(16), vis = []; let ac = 0, vx = 0, vy = 0, W = 0; look(i, (j, d, a, w) => { const v = seen[j] * far(d) * w; ac += w; W += v; vx += v * Math.sin(a * Math.PI / 180); vy += v * Math.cos(a * Math.PI / 180); sec[Math.floor(a / 22.5) % 16] += v; vis.push([v / w, d, a, j]); });
+    const outs = []; for (const v of vis.sort((p, r) => r[0] - p[0])) { if (outs.length === 3 || v[0] < .35 * vis[0][0]) break; if (outs.every(o => Math.hypot((o[3] % n) - (v[3] % n), ((o[3] / n) | 0) - ((v[3] / n) | 0)) * CELL > 90)) outs.push(v); }
+    const dir = Math.hypot(vx, vy) > .3 * W ? (Math.atan2(vx, vy) * 180 / Math.PI + 360) % 360 : null, pk = sec.indexOf(Math.max(...sec)), S = k => sec[(k + 32) % 16]; let lo = pk, hi = pk; while (hi - lo < 7 && S(lo - 1) >= .4 * sec[pk]) lo--; while (hi - lo < 7 && S(hi + 1) >= .4 * sec[pk]) hi++;
+    const start = (lo * 22.5 + 360) % 360, width = (hi - lo + 1) * 22.5, inC = a => ((a - start) % 360 + 360) % 360 <= width; let sw = 0, sd = 0; for (const v of vis) if (inC(v[2])) { sw += v[0]; sd += v[0] * v[1]; }
+    const warn = [], hit = (mask, label) => { let b = null; around(i, 550, (j, d, a) => { if (mask[j] && inC(a) && (b == null || d < b)) b = d; }); if (b != null && !warn.some(w => w.startsWith(label.split(" ")[0]))) warn.push(`${label} ${yd(b)} out in the shot direction`); };
+    if (req.polys && !req.approx) hit(notIn, "Property line"); hit(house, "House or building"); hit(paved, "Road"); hit(local, "Road");
+    const reasons = [`Long view: about ${Math.round(ac * acre)} acres of open ground in sight within 300 yd`, `Deer likely step out ${outs.map(o => `${yd(o[1])} ${b8(o[2])}`).join(", ")}`], [la, loo] = g.ll((i / n) | 0, i % n);
+    return { type: "Feature", geometry: { type: "Point", coordinates: [+loo.toFixed(6), +la.toFixed(6)] }, properties: { kind: "view", score: +(q * .95 * (top || 1)).toFixed(3), walk_mi: null, private: true, approach: dir == null ? null : b8(dir + 180), best_wind: dir == null ? [] : [b8(dir - 45), b8(dir), b8(dir + 45)], bedding_dir: dir == null ? null : b8(dir), bed_deg: dir == null ? null : Math.round(dir), bed_uphill: "level", thermal: "Best as a raised box in the last hour of light, when deer step out to feed.", reasons, cautions: [...warn], elev_ft: Math.round(dem[i] * 3.281),
+      shot: { start: Math.round(start), end: Math.round(start + width) % 360, width, center: Math.round(start + width / 2) % 360, dir: width > 22.5 ? `${b16(start + 11.25)}–${b16(start + width - 11.25)}` : b16(start + width / 2), dist_yd: Math.round((sw ? sd / sw : 150) * M2YD / 5) * 5, range_m: RANGE, warn } } };
+  };
+  const feats = [...pins.map(i => describe(i, 0)), ...views.map(v => describeView(...v))].sort((p, q) => q.properties.score - p.properties.score);
+  feats.forEach((f, k) => { f.properties.rank = k + 1; });
+  const any = bit(() => 1), sp97 = pctl(spill.filter(v => v > 0), 97) || 1, mvn = norm(move, any, 60, 99.8);
   return { n, feats, acres: Math.round(acres), usable: Math.round(usable), weak: weak || !trips, mix: Object.fromEntries(Object.entries(mix).map(([k, v]) => [k, Math.round(100 * v / Math.max(1, count(inside)))])),
-    layers: { score: norm(score, ok, 30, 99.7), movement: norm(move, any, 60, 99.8), bedding: bed }, ok, debug: { slope, tBig, bed, food, move, cls } };
+    layers: { score: norm(score, ok, 30, 99.7), movement: arr(i => Math.max(mvn[i], clip(spill[i] / sp97, 0, 1) * .8)), bedding: bed }, ok, debug: { slope, tBig, bed, food, move, cls, spill, views, okV } };
 }
 
 // ------------------------------------------------------------------ worker entry

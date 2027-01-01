@@ -107,6 +107,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
 .tag.mid { background: color-mix(in srgb, var(--amber) 18%, transparent); color: var(--amber); }
 .tag.bad { background: color-mix(in srgb, var(--slate) 22%, transparent); color: var(--slate); }
 
+.sw { width: 11px; height: 11px; border-radius: 3px; flex: none; }
 .tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
 .tools label, .tools button { display: inline-flex; align-items: center; gap: 5px; background: var(--chip); border: 0; border-radius: 999px; padding: 5px 11px; font-size: 12.5px; cursor: pointer; }
 .foot { padding: 12px 16px 18px; font-size: 12px; color: var(--muted); }
@@ -149,6 +150,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
 .pop .better { margin-top: 6px; padding: 6px 8px; border-radius: 6px; background: var(--chip); }
 .mk { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font: 700 14px/1 var(--display); border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
 .mk.ok { background: var(--go); color: var(--go-ink); } .mk.mid { background: #fff; color: #9a5d00; border-color: #d97706; } .mk.bad { background: var(--slate); color: #fff; }
+.mk.view, .num.view { border-radius: 6px; }
 .mk.spot { border-radius: 6px; background: var(--sky); color: #fff; }
 .badge { display: inline-block; border-radius: 4px; padding: 1px 6px; font: 600 12px/1.3 var(--mono); color: #fff; }
 .b-top { background: var(--pine); } .b-mid { background: var(--amber); } .b-low { background: var(--slate); }
@@ -211,9 +213,9 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
         <div class="cond" id="cond"></div>
       </section>
       <div class="tools">
-        <label><input type="checkbox" id="lyr-score" checked> Stand score</label>
-        <label><input type="checkbox" id="lyr-movement" checked> Deer travel</label>
-        <label><input type="checkbox" id="lyr-bedding" checked> Bedding</label>
+        <label><input type="checkbox" id="lyr-score" checked><i class="sw" style="background:#ff5000"></i> Stand score</label>
+        <label><input type="checkbox" id="lyr-movement" checked><i class="sw" style="background:#00c8ff"></i> Deer travel</label>
+        <label><input type="checkbox" id="lyr-bedding" checked><i class="sw" style="background:#ec40c8"></i> Bedding</label>
         <label><input type="checkbox" id="lyr-routes" checked> Walk-ins</label>
         <button id="gps" type="button">◎ Me</button>
         <button id="gpx" type="button">GPX ↓</button>
@@ -347,6 +349,29 @@ function syncLayers() {
   for (const k of ["routes", "spotRoutes"]) if (layers[k]) $("lyr-routes").checked ? layers[k].addTo(map) : map.removeLayer(layers[k]);
 }
 
+// Private-land bedding arrives as a faint heat image; redraw it as solid outlined patches (public areas are
+// already drawn this way by deerpins/style.py).
+async function beddingPatches(o) {
+  try {
+    const im = new Image(); im.src = o.src; await im.decode();
+    const n = im.width, h = im.height, c = document.createElement("canvas"); c.width = n; c.height = h;
+    const x = c.getContext("2d"); x.drawImage(im, 0, 0); const D = x.getImageData(0, 0, n, h), d = D.data, v = new Float32Array(n * h);
+    const [[s], [t]] = o.bounds, cell = (t - s) * 111320 / h, min = 4046.86 / cell ** 2, sig = 20 / cell, R = Math.ceil(3 * sig), K = Array.from({ length: 2 * R + 1 }, (_, k) => Math.exp(-((k - R) ** 2) / (2 * sig * sig))), S = K.reduce((p, q) => p + q);
+    for (let i = 0; i < v.length; i++) v[i] = Math.sqrt(d[i * 4 + 3] / 170);
+    const tmp = new Float32Array(n * h), cl = (k, m) => k < 0 ? 0 : k >= m ? m - 1 : k;
+    for (let y = 0; y < h; y++) for (let X = 0; X < n; X++) { let q = 0; for (let k = -R; k <= R; k++) q += K[k + R] * v[y * n + cl(X + k, n)]; tmp[y * n + X] = q / S; }
+    for (let y = 0; y < h; y++) for (let X = 0; X < n; X++) { let q = 0; for (let k = -R; k <= R; k++) q += K[k + R] * tmp[cl(y + k, h) * n + X]; v[y * n + X] = q / S; }
+    const large = mask => { const out = new Uint8Array(n * h), seen = new Uint8Array(n * h);  // keep blobs of an acre or more
+      for (let i = 0; i < mask.length; i++) { if (seen[i] || !mask[i]) continue; const q = [i]; seen[i] = 1;
+        for (let k = 0; k < q.length; k++) { const j = q[k], X = j % n, go = (ok, z) => { if (ok && mask[z] && !seen[z]) { seen[z] = 1; q.push(z); } }; go(X, j - 1); go(X < n - 1, j + 1); go(j >= n, j - n); go(j < n * (h - 1), j + n); }
+        if (q.length >= min) for (const j of q) out[j] = 1; } return out; };
+    const keep = large(large(v.map(q => q >= .45 ? 1 : 0)).map(q => 1 - q)).map(q => 1 - q);
+    for (let i = 0; i < v.length; i++) { const X = i % n, edge = keep[i] && (!X || X === n - 1 || !keep[i - 1] || !keep[i + 1] || !keep[i - n] || !keep[i + n]);
+      d[i * 4] = 236; d[i * 4 + 1] = 64; d[i * 4 + 2] = 200; d[i * 4 + 3] = edge ? 255 : !keep[i] ? 0 : v[i] >= .6 ? 175 : 95; }
+    x.putImageData(D, 0, 0); return c.toDataURL();
+  } catch { return null; }
+}
+
 async function showArea(key) {
   store.set("dp.area", key);
   $("list").innerHTML = `<div class="foot">Loading ${esc(key)}…</div>`;
@@ -356,7 +381,8 @@ async function showArea(key) {
   for (const k of Object.keys(layers)) if (layers[k]) map.removeLayer(layers[k]);
   areaLayer = L.layerGroup().addTo(map);
   const pub = L.geoJSON(AREA.public, { style: { color: "#1d4ed8", weight: 1.5, fillColor: "#3b82f6", fillOpacity: .06 }, interactive: false }).addTo(areaLayer);
-  for (const [k, o] of Object.entries(AREA.overlays)) layers[k] = L.imageOverlay(o.src, o.bounds, { opacity: .85, interactive: false });
+  for (const [k, o] of Object.entries(AREA.overlays)) layers[k] = L.imageOverlay(o.src, o.bounds, { opacity: k === "bedding" ? 1 : .85, zIndex: k === "bedding" ? 3 : 1, interactive: false });
+  if (AREA.private) beddingPatches(AREA.overlays.bedding).then(src => src && layers.bedding?.setUrl(src));
   layers.routes = L.geoJSON(AREA.routes, { style: { color: "#111", weight: 2.5, dashArray: "6 5", opacity: .8 }, interactive: false });
   layers.spotRoutes = L.geoJSON(AREA.spotRoutes, { style: { color: "#2563eb", weight: 2.5, dashArray: "6 5", opacity: .85 }, interactive: false });
   layers.markers = L.layerGroup().addTo(map);
@@ -518,7 +544,7 @@ function pctBadge(pct) {
 }
 function popup(p, ll, fit, isSpot) {
   const winds = p.best_wind?.length ? p.best_wind.join(" / ") : "?";
-  const walk = p.private ? (p.approach ? `<div><span class="k">Walk in</span> from the <b>${p.approach}</b> side, away from the bedding</div>` : "") : p.walk_mi != null ? `<div><span class="k">Walk</span> ${p.walk_mi} mi · ~${p.walk_min} min from <b>${esc(p.park_on)}</b></div>` : `<div class="warn">No legal walk-in on public ground found.</div>`;
+  const walk = p.private ? (p.approach ? `<div><span class="k">Walk in</span> from the <b>${p.approach}</b> side, away from ${p.kind === "view" ? "where deer step out" : "the bedding"}</div>` : "") : p.walk_mi != null ? `<div><span class="k">Walk</span> ${p.walk_mi} mi · ~${p.walk_min} min from <b>${esc(p.park_on)}</b></div>` : `<div class="warn">No legal walk-in on public ground found.</div>`;
   let head = `<h3>Pin ${p.rank}</h3>`;
   if (isSpot) {
     const ov = p.overlap ? `<b style="color:var(--pine)">Overlaps model Pin ${p.nearest_pin}</b> (${p.nearest_pin_yd} yd)` : p.nearest_pin ? `Nearest model pin: Pin ${p.nearest_pin}, ${p.nearest_pin_yd.toLocaleString()} yd` : "";
@@ -526,7 +552,7 @@ function popup(p, ll, fit, isSpot) {
     head = `<h3>★ ${esc(p.name)}</h3>${p.notes ? `<div class="k">${esc(p.notes)}</div>` : ""}<div>Model rating ${pctBadge(p.percentile)} of legal ground</div><div>${ov}</div>${better}${(p.issues || []).map(c => `<div class="warn">⚠ ${esc(c)}</div>`).join("")}`;
   }
   return `<div class="pop">${head}
-    <div class="sit"><b>This sit:</b> <span class="tag ${fit.cls}">${esc(fit.txt)}</span> · best wind ${winds} (bedding ${p.bedding_dir || "?"})</div>
+    <div class="sit"><b>This sit:</b> <span class="tag ${fit.cls}">${esc(fit.txt)}</span> · best wind ${winds} (${p.kind === "view" ? "deer" : "bedding"} ${p.bedding_dir || "?"})</div>
     ${p.shot ? `<div><span class="k">Likely shot</span> <b>${esc(p.shot.dir)}</b> · ~${p.shot.dist_yd} yd${p.shot.warn.length ? ` <span class="warn">· check backstop</span>` : ""}</div>` : ""}
     ${walk}<ul>${(p.reasons || []).map(r => `<li>${esc(r)}</li>`).join("")}</ul>
     ${p.thermal ? `<div class="k">${esc(p.thermal)}</div>` : ""}
@@ -536,7 +562,7 @@ function popup(p, ll, fit, isSpot) {
       <a href="https://maps.apple.com/?ll=${ll[0]},${ll[1]}&q=${encodeURIComponent(isSpot ? p.name : "Pin " + p.rank)}" target="_blank" rel="noopener">Apple Maps</a></div></div>`;
 }
 
-const TAGS = [[/^Saddle/, "Saddle"], [/^Side-hill bench/, "Bench"], [/^Bluff/, "Bluff break"], [/^Thick regrowth/, "Regrowth bedding"],
+const TAGS = [[/^Long view/, "Long-view box"], [/^Saddle/, "Saddle"], [/^Side-hill bench/, "Bench"], [/^Bluff/, "Bluff break"], [/^Thick regrowth/, "Regrowth bedding"],
   [/^Prescribed burn this past/, "Fresh burn"], [/^Burned 2-3/, "Burn regrowth"], [/^Mature oak/, "Oaks"], [/^Private field/, "Field edge"],
   [/^Creek bottom/, "Creek crossing"], [/^Field edge/, "Field edge"], [/^Creek or drain/, "Creek crossing"], [/^Young or short pines/, "Pine cover"], [/^Heaviest/, "Top travel"], [/^Strong modeled/, "Travel corridor"], [/^Top 1%/, "Top travel"], [/^Top 10%/, "Travel corridor"]];
 function tags(p) {
@@ -571,7 +597,7 @@ function drawCone(ll, shot) {
   clearCone();
   if (!shot) return;
   const pts = [ll], steps = Math.max(4, Math.round(shot.width / 5));
-  for (let i = 0; i <= steps; i++) pts.push(offset(ll, shot.start + shot.width * i / steps, CONE_M));
+  for (let i = 0; i <= steps; i++) pts.push(offset(ll, shot.start + shot.width * i / steps, shot.range_m || CONE_M));
   const warn = shot.warn.length > 0, color = warn ? "#d97706" : "#f2570c";
   const arc = [];
   const dm = shot.dist_yd / 1.0936;
@@ -619,10 +645,10 @@ function renderList(s) {
   frag.appendChild(h);
   ranked.forEach(({ f, p, fit }, i) => {
     const ll = [f.geometry.coordinates[1], f.geometry.coordinates[0]];
-    const m = L.marker(ll, { zIndexOffset: (fit.cls === "ok" ? 500 : 0) - i, icon: L.divIcon({ className: "", html: `<div class="mk ${fit.cls}">${p.rank}</div>`, iconSize: [26, 26], iconAnchor: [13, 13] }) })
+    const m = L.marker(ll, { zIndexOffset: (fit.cls === "ok" ? 500 : 0) - i, icon: L.divIcon({ className: "", html: `<div class="mk ${fit.cls}${p.kind === "view" ? " view" : ""}">${p.rank}</div>`, iconSize: [26, 26], iconAnchor: [13, 13] }) })
       .bindPopup(popup(p, ll, fit, false)).addTo(layers.markers);
     m.on("popupopen", () => { drawCone(ll, p.shot); if (isPhone()) setSheet(false); });  // cone stays after the popup closes, until another pin is opened
-    frag.appendChild(mkRow(fit.cls, p.rank, esc(tags(p)),
+    frag.appendChild(mkRow(fit.cls + (p.kind === "view" ? " view" : ""), p.rank, esc(tags(p)),
       `${p.private ? (p.shot ? `shot ${esc(p.shot.dir)} ~${p.shot.dist_yd} yd` : "private land") : `${p.walk_mi} mi walk · ${esc(p.park_on)}`} · best wind ${p.best_wind.join("/") || "?"}`,
       `<span class="tag ${fit.cls}">${esc(fit.txt)}</span>`, () => { map.setView(ll, 15); m.openPopup(); }));
   });
@@ -643,14 +669,17 @@ function fillAreas(sel) {
 function privSummary() {
   const el = document.createElement("div"), m = AREA.mix, parts = [["hardwoods", m.woods], ["pine or mixed", m.pine], ["field", m.field], ["other", m.other]].filter(x => x[1] >= 3).map(x => `${x[1]}% ${x[0]}`);
   const w = [];
-  if (!AREA.pins.length) w.push("No safe sit found here. Everything is open field, or too close to a house or road. Try a bigger area or move the pin.");
+  if (!AREA.pins.length) w.push("No safe sit found here. What we can see is too close to a house or road, or too built up. Try a bigger area or move the pin.");
   if (AREA.weak) w.push("Little bedding cover shows on the maps here, so treat these as rough guesses.");
+  const buf = [["houses", "150 yd around houses"], ["roads", "75 yd along roads"]].filter(x => !AREA.missing.includes(x[0])).map(x => x[1]);
   if (AREA.missing.includes("houses")) w.push("House locations didn't load. Check for homes before you hunt any of these.");
-  const other = AREA.missing.filter(x => x !== "houses"); if (other.length) w.push(`Didn't load: ${other.join(", ")}. Scored without it.`);
+  if (AREA.missing.includes("roads")) w.push("Roads didn't load. Some of these sits could be right beside one, so check the map.");
+  const other = AREA.missing.filter(x => x !== "houses" && x !== "roads"); if (other.length) w.push(`Didn't load: ${other.join(", ")}. Scored without it.`);
   el.className = "sum";
   el.innerHTML = `<div><b>${AREA.acres} acres</b> · ${parts.join(", ")}</div>
-    <div class="k">${AREA.usable} acres can hold a stand, after leaving 150 yd around houses and 75 yd along roads.${AREA.drawn ? "" : " The circle isn't a property line: only hunt land you have permission for."}${AREA.lines ? ` Lines from ${esc(AREA.lines)} tax maps, which can be off by several yards. Not a survey.` : ""}</div>
+    <div class="k">${AREA.usable} acres can hold a stand${buf.length ? `, after leaving ${buf.join(" and ")}` : ""}.${AREA.drawn ? "" : " The circle isn't a property line: only hunt land you have permission for."}${AREA.approx ? " Built from 40-acre survey squares, not property lines: check the real boundary before you hunt." : ""}${AREA.lines ? ` Lines from ${esc(AREA.lines)} tax maps, which can be off by several yards. Not a survey.` : ""}</div>
     ${AREA.clipped ? `<div class="warn">⚠ This property is bigger than one scan covers. Scored the part within a mile of your pin.</div>` : ""}
+    ${AREA.pins.some(f => f.properties.kind === "view") ? `<div class="k">Round pins are close sits on a travel route. Square pins are boxes with a long view over open ground.</div>` : ""}
     ${w.map(x => `<div class="warn">⚠ ${esc(x)}</div>`).join("")}<div><button class="link" type="button">Delete this property</button></div>`;
   const b = el.querySelector(".link");
   b.onclick = async () => {
@@ -697,11 +726,27 @@ function touching(a, b, m = 30) {  // within ~30 m, so a county road between two
     const X = (v[0] - q[i - 1][0]) * kx, Y = (v[1] - q[i - 1][1]) * ky, U = (q[i][0] - q[i - 1][0]) * kx, V = (q[i][1] - q[i - 1][1]) * ky, t = Math.max(0, Math.min(1, (X * U + Y * V) / (U * U + V * V || 1))); if (Math.hypot(X - t * U, Y - t * V) <= m) return true; } return false; };
   return near(a, b) || near(b, a);
 }
+// No public parcel map for a county: fall back to the federal survey grid, cut into the 40-acre squares most
+// Alabama farms were laid out in. The user taps the ones that make up the property.
+async function surveySquares(ll, src, pt) {
+  const dy = .009, dx = .011, fs = await arc("https://gis.blm.gov/arcgis/rest/services/Cadastral/BLM_Natl_PLSS_CadNSDI/MapServer/2", { geometry: [ll[1] - dx, ll[0] - dy, ll[1] + dx, ll[0] + dy].join(","), geometryType: "esriGeometryEnvelope", outFields: "FRSTDIVID" });
+  const all = [];
+  for (const f of fs) for (const rs of ringsOf(f.geometry)) {
+    const r = rs[0], best = s => r.reduce((a, b) => s(b) > s(a) ? b : a), nw = best(p => p[1] - p[0]), ne = best(p => p[1] + p[0]), sw = best(p => -p[1] - p[0]), se = best(p => p[0] - p[1]);
+    const at = (u, v) => [0, 1].map(k => (nw[k] * (1 - u) + ne[k] * u) * (1 - v) + (sw[k] * (1 - u) + se[k] * u) * v);
+    for (let i = 0; i < 4; i++) for (let k = 0; k < 4; k++) { const a = i / 4, b = (i + 1) / 4, t = k / 4, u = (k + 1) / 4; all.push(toParcel({ geometry: { type: "Polygon", coordinates: [[at(a, t), at(b, t), at(b, u), at(a, u), at(a, t)]] } })); }
+  }
+  const home = hitParcel(all, ll); if (!home) return { none: `${src.name} County`, view: src.view };
+  return { county: `${src.name} County`, approx: true, view: src.view, all, pick: new Set([home.id]) };
+}
 async function findProperty(ll) {
   PARCELS = PARCELS || await (await fetch("parcels.json")).json();
   const pt = { geometry: `${ll[1]},${ll[0]}`, geometryType: "esriGeometryPoint" };
-  const c = (await arc("https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/1", { ...pt, outFields: "GEOID,NAME", returnGeometry: "false" }))[0]?.properties;
-  const src = PARCELS[c?.GEOID]; if (!src) return { none: c?.NAME || "this area" };
+  const fcc = async () => (await (await fetch(`https://geo.fcc.gov/api/census/area?lat=${ll[0]}&lon=${ll[1]}&format=json`, { signal: AbortSignal.timeout(9000) })).json()).results[0].county_fips;
+  const census = async () => (await arc("https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/1", { ...pt, outFields: "GEOID", returnGeometry: "false" }))[0].properties.GEOID;
+  const src = PARCELS[await Promise.any([fcc(), census()])], c = { NAME: src ? `${src.name} County` : "this area" };
+  if (!src) return { none: c.NAME };
+  if (!src.url) return surveySquares(ll, src, pt);
   const fields = src.own || src.id || "OBJECTID", first = (await arc(src.url, { ...pt, outFields: fields })).filter(f => f.geometry).map(f => toParcel(f, src.own)), home = hitParcel(first, ll) || first[0];
   if (!home) return { none: c.NAME, gap: true };
   let all = new Map([[home.id, home]]), pick = new Set([home.id]), reach = [...home.box];
@@ -732,6 +777,11 @@ function drawDraft(fit) {
 }
 function sayProperty() {
   const ps = picked(DRAFT), ac = ps.reduce((s, p) => s + p.acres, 0);
+  if (DRAFT.prop.approx) {
+    say(`${ps.length ? `${Math.round(ac)} acres picked. ` : ""}Property lines for ${DRAFT.prop.county} can't be loaded here, so these are 40-acre survey squares. Tap the ones on the property, or draw the line.`, !ps.length);
+    if (DRAFT.prop.view) { const a = document.createElement("a"); a.href = DRAFT.prop.view; a.target = "_blank"; a.rel = "noopener"; a.textContent = "See the official county map"; a.style.color = "var(--blaze)"; $("scoutmsg").append(" ", a); }
+    return;
+  }
   say(!ps.length ? "Nothing selected. Tap a parcel on the map." : `${ps.length} parcel${ps.length > 1 ? "s" : ""}, ${ac < 10 ? ac.toFixed(1) : Math.round(ac)} acres${ps.length > 1 && DRAFT.prop.joined && !DRAFT.prop.touched ? " (joined: same owner)" : ""}. Tap parcels to add or remove.${DRAFT.prop.copy ? " These lines are from a copy that may be out of date." : ""}`, !ps.length);
 }
 function setMode(r) { DRAFT.radius = r; document.querySelectorAll(".rad").forEach(x => x.setAttribute("aria-pressed", +x.dataset.r === r)); }
@@ -783,22 +833,22 @@ function runScout() {
     const pts = polys.flatMap(rs => rs[0].map(p => [p[1], p[0]])), c = L.latLngBounds(pts).getCenter(), far = o => Math.max(...pts.map(p => map.distance(p, o)));
     const mid = [c.lat, c.lng]; radius = far(mid); if (radius > 1600) { clipped = true; radius = 1600; ll = ll && !d.drawing ? ll : mid; } else ll = mid; radius = Math.max(radius, 60);
   }
-  const at = d.ll || ll, name = $("scoutname").value.trim() || `Property ${at[0].toFixed(3)}, ${at[1].toFixed(3)}`, lines = ps.length ? d.prop.county : null;
+  const at = d.ll || ll, name = $("scoutname").value.trim() || `Property ${at[0].toFixed(3)}, ${at[1].toFixed(3)}`, approx = !!(ps.length && d.prop.approx), lines = ps.length && !approx ? d.prop.county : null;
   $("scoutgo").disabled = true; say("Loading terrain and cover for this spot…");
   const w = scoutWorker = new Worker("scout.js"), fail = m => { w.terminate(); if (scoutWorker === w) { scoutWorker = null; $("scoutgo").disabled = false; say(m, true); } };
   w.onerror = () => fail("The scout couldn't start. Reload the page and try again.");
   w.onmessage = async ({ data }) => {
-    if (data.step) return say(data.step === "model" ? "Simulating deer travel…" : `Loaded ${data.step}…`);
+    if (data.step) return say(data.step === "model" ? "Simulating deer travel…" : `Loading ${data.step}…`);
     if (data.error) return fail(data.error);
     const key = "p:" + Date.now().toString(36), empty = { type: "FeatureCollection", features: [] };
     const ring = polys ? null : Array.from({ length: 73 }, (_, k) => { const p = offset(ll, k * 5, radius); return [p[1], p[0]]; });
-    const area = { ...data.done, key, name, private: true, drawn: !!polys, lines, clipped, lat: +ll[0].toFixed(5), lon: +ll[1].toFixed(5), note: "Ranked against the rest of this property only, not against public-land pins.", spots: [], routes: empty, spotRoutes: empty, public: { type: "Feature", properties: {}, geometry: { type: "MultiPolygon", coordinates: polys || [[ring]] } } };
+    const area = { ...data.done, key, name, private: true, drawn: !!polys, approx, lines, clipped, lat: +ll[0].toFixed(5), lon: +ll[1].toFixed(5), note: "Ranked against the rest of this property only, not against public-land pins.", spots: [], routes: empty, spotRoutes: empty, public: { type: "Feature", properties: {}, geometry: { type: "MultiPolygon", coordinates: polys || [[ring]] } } };
     cache[key] = area; let kept = true;
     try { await (await caches.open("dp-private")).put(privUrl(key), new Response(JSON.stringify(area), { headers: { "Content-Type": "application/json" } })); store.set("dp.private", JSON.stringify([{ key, name }, ...privList()])); } catch { kept = false; }
     closeScout(); fillAreas(key); await showArea(key);
     if (!kept) $("foot").textContent += " This browser wouldn't save it, so it will be gone when you close the page.";
   };
-  w.postMessage({ lat: ll[0], lon: ll[1], radius, polys });
+  w.postMessage({ lat: ll[0], lon: ll[1], radius, polys, approx });
 }
 
 // ------------------------------------------------------------------ GPS + GPX
