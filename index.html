@@ -111,6 +111,21 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
 .tools label, .tools button { display: inline-flex; align-items: center; gap: 5px; background: var(--chip); border: 0; border-radius: 999px; padding: 5px 11px; font-size: 12.5px; cursor: pointer; }
 .foot { padding: 12px 16px 18px; font-size: 12px; color: var(--muted); }
 
+/* private-land scout */
+.scout { padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.scout .btn { width: 100%; }
+#scoutform { display: grid; gap: 8px; }
+#scoutform input { width: 100%; min-width: 0; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); font-size: 16px; }
+#scoutform .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#scoutform .two .btn { padding: 9px 8px; font-size: 13px; }
+#scoutform .seg { display: grid; grid-template-columns: 1.7fr 1fr 1fr 1fr; } #scoutform .seg button { padding: 6px 4px; }
+#scoutform .k { color: var(--muted); font-size: 12.5px; }
+#scoutmsg { font-size: 13px; } #scoutmsg.err { color: var(--amber); }
+.btn[disabled] { opacity: .55; cursor: default; }
+.sum { padding: 10px 16px; border-bottom: 1px solid var(--line); font-size: 13px; display: grid; gap: 4px; }
+.sum .warn { color: var(--amber); } .sum .k { color: var(--muted); }
+.link { border: 0; background: none; padding: 0; color: var(--muted); text-decoration: underline; cursor: pointer; }
+
 /* popups + markers */
 .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--panel); color: var(--ink); border-radius: 10px; }
 .leaflet-popup-content { margin: 12px 14px; width: 300px !important; max-width: 76vw; font: 13px/1.45 var(--body); }
@@ -171,6 +186,20 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
       <button id="sheet" type="button" aria-label="Hide list" title="Hide list" aria-expanded="true">▾</button>
     </div>
     <div id="scroll">
+      <section class="scout" aria-label="Scout private land">
+        <button class="btn ghost" id="scoutopen" type="button">Scout private land</button>
+        <form id="scoutform" autocomplete="off" hidden>
+          <label class="k" for="pinin">Paste a pin from Google or Apple Maps, or tap the map</label>
+          <input id="pinin" type="text" placeholder="34.2350, -86.9350" autocapitalize="none" spellcheck="false">
+          <div class="seg" role="group" aria-label="What to score">
+            <button type="button" class="rad" data-r="0" aria-pressed="true">Property lines</button>            <button type="button" class="rad" data-r="400" aria-pressed="false">¼ mi</button><button type="button" class="rad" data-r="600" aria-pressed="false">⅜ mi</button><button type="button" class="rad" data-r="800" aria-pressed="false">½ mi</button>
+          </div>
+          <div class="two"><button class="btn ghost" id="scouthere" type="button">Use my location</button><button class="btn ghost" id="scoutdraw" type="button">Draw property line</button></div>
+          <input id="scoutname" type="text" placeholder="Name this property (optional)" aria-label="Property name" maxlength="60">
+          <div class="two"><button class="btn ghost" id="scoutcancel" type="button">Cancel</button><button class="btn" id="scoutgo" type="submit">Find sits</button></div>
+          <div id="scoutmsg" role="status"></div>
+        </form>
+      </section>
       <section class="plan" aria-label="Pick a sit">
         <div class="days" id="days" role="group" aria-label="Day"></div>
         <div class="planrow">
@@ -253,6 +282,11 @@ async function decrypt(buf, pass) {
 }
 async function loadArea(key) {
   if (cache[key]) return cache[key];
+  if (isPrivate(key)) {
+    const hit = await (await caches.open("dp-private")).match(privUrl(key));
+    if (!hit) throw new Error("This property isn't saved on this device anymore.");
+    return cache[key] = await hit.json();
+  }
   const r = await fetch(`data/${key}.bin`, { cache: "no-cache" });
   if (!r.ok) throw new Error(`Couldn't download ${key} (HTTP ${r.status}).`);
   cache[key] = await decrypt(await r.arrayBuffer(), PASS);
@@ -275,10 +309,12 @@ async function start(pass) {
   store.set("dp.pass", pass);
   $("lock").hidden = true; $("app").hidden = false;
   initMap();
-  $("area").innerHTML = MANIFEST.areas.map(a => `<option value="${a.key}">${esc(a.name)}</option>`).join("");
-  $("area").value = first.key;
+  let open = first.key;
+  if (isPrivate(saved) && privList().some(x => x.key === saved)) { try { await loadArea(saved); open = saved; } catch {} }
+  fillAreas(open);
   $("area").onchange = () => showArea($("area").value);
-  await showArea(first.key);
+  initScout();
+  await showArea(open);
 }
 
 // ------------------------------------------------------------------ map
@@ -326,7 +362,7 @@ async function showArea(key) {
   layers.markers = L.layerGroup().addTo(map);
   syncLayers();
   map.invalidateSize();  // the map was laid out while hidden behind the lock screen
-  map.fitBounds(L.latLngBounds(AREA.pins.map(f => [f.geometry.coordinates[1], f.geometry.coordinates[0]])), { padding: [24, 24] });
+  map.fitBounds(AREA.private ? pub.getBounds() : L.latLngBounds(AREA.pins.map(f => [f.geometry.coordinates[1], f.geometry.coordinates[0]])), { padding: [24, 24] });
   $("foot").textContent = `${AREA.note} Pins are model output, not a guarantee: scout before you sit.`;
   WX = null;
   renderPlan();
@@ -338,7 +374,7 @@ async function showArea(key) {
 // ------------------------------------------------------------------ weather
 const WX_VARS = "temperature_2m,precipitation,precipitation_probability,wind_speed_10m,wind_direction_10m,wind_gusts_10m,surface_pressure";
 async function loadWeather(key) {
-  const a = MANIFEST.areas.find(x => x.key === key);
+  const a = isPrivate(key) ? cache[key] : MANIFEST.areas.find(x => x.key === key);
   const url = `https://api.open-meteo.com/v1/forecast?latitude=${a.lat}&longitude=${a.lon}&hourly=${WX_VARS}&daily=sunrise,sunset` +
     `&wind_speed_unit=mph&temperature_unit=fahrenheit&precipitation_unit=inch&timezone=America%2FChicago&past_days=2&forecast_days=8`;
   const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 7000));
@@ -348,7 +384,7 @@ async function loadWeather(key) {
     const d = await r.json(); d._asof = new Date().toISOString(); d._src = "live";
     return d;
   } catch {
-    try { const r = await fetch(`weather/${key}.json`, { cache: "no-cache" }); const d = await r.json(); d._src = "saved"; return d; }
+    try { if (isPrivate(key)) return null; const r = await fetch(`weather/${key}.json`, { cache: "no-cache" }); const d = await r.json(); d._src = "saved"; return d; }
     catch { return null; }
   }
 }
@@ -482,7 +518,7 @@ function pctBadge(pct) {
 }
 function popup(p, ll, fit, isSpot) {
   const winds = p.best_wind?.length ? p.best_wind.join(" / ") : "?";
-  const walk = p.walk_mi != null ? `<div><span class="k">Walk</span> ${p.walk_mi} mi · ~${p.walk_min} min from <b>${esc(p.park_on)}</b></div>` : `<div class="warn">No legal walk-in on public ground found.</div>`;
+  const walk = p.private ? (p.approach ? `<div><span class="k">Walk in</span> from the <b>${p.approach}</b> side, away from the bedding</div>` : "") : p.walk_mi != null ? `<div><span class="k">Walk</span> ${p.walk_mi} mi · ~${p.walk_min} min from <b>${esc(p.park_on)}</b></div>` : `<div class="warn">No legal walk-in on public ground found.</div>`;
   let head = `<h3>Pin ${p.rank}</h3>`;
   if (isSpot) {
     const ov = p.overlap ? `<b style="color:var(--pine)">Overlaps model Pin ${p.nearest_pin}</b> (${p.nearest_pin_yd} yd)` : p.nearest_pin ? `Nearest model pin: Pin ${p.nearest_pin}, ${p.nearest_pin_yd.toLocaleString()} yd` : "";
@@ -502,7 +538,7 @@ function popup(p, ll, fit, isSpot) {
 
 const TAGS = [[/^Saddle/, "Saddle"], [/^Side-hill bench/, "Bench"], [/^Bluff/, "Bluff break"], [/^Thick regrowth/, "Regrowth bedding"],
   [/^Prescribed burn this past/, "Fresh burn"], [/^Burned 2-3/, "Burn regrowth"], [/^Mature oak/, "Oaks"], [/^Private field/, "Field edge"],
-  [/^Creek bottom/, "Creek crossing"], [/^Top 1%/, "Top travel"], [/^Top 10%/, "Travel corridor"]];
+  [/^Creek bottom/, "Creek crossing"], [/^Field edge/, "Field edge"], [/^Creek or drain/, "Creek crossing"], [/^Young or short pines/, "Pine cover"], [/^Heaviest/, "Top travel"], [/^Strong modeled/, "Travel corridor"], [/^Top 1%/, "Top travel"], [/^Top 10%/, "Travel corridor"]];
 function tags(p) {
   const t = [];
   for (const [re, label] of TAGS) if (p.reasons.some(r => re.test(r))) t.push(label);
@@ -565,6 +601,7 @@ function renderList(s) {
     return el;
   };
   const frag = document.createDocumentFragment();
+  if (AREA.private) frag.appendChild(privSummary());
   if (AREA.spots.length) {
     const h = document.createElement("div"); h.className = "sect"; h.innerHTML = `<span>Your spots</span><span>${AREA.spots.length}</span>`; frag.appendChild(h);
     for (const f of AREA.spots) {
@@ -586,10 +623,182 @@ function renderList(s) {
       .bindPopup(popup(p, ll, fit, false)).addTo(layers.markers);
     m.on("popupopen", () => { drawCone(ll, p.shot); if (isPhone()) setSheet(false); });  // cone stays after the popup closes, until another pin is opened
     frag.appendChild(mkRow(fit.cls, p.rank, esc(tags(p)),
-      `${p.walk_mi} mi walk · ${esc(p.park_on)} · best wind ${p.best_wind.join("/")}`,
+      `${p.private ? (p.shot ? `shot ${esc(p.shot.dir)} ~${p.shot.dist_yd} yd` : "private land") : `${p.walk_mi} mi walk · ${esc(p.park_on)}`} · best wind ${p.best_wind.join("/") || "?"}`,
       `<span class="tag ${fit.cls}">${esc(fit.txt)}</span>`, () => { map.setView(ll, 15); m.openPopup(); }));
   });
   $("list").replaceChildren(frag);
+}
+
+// ------------------------------------------------------------------ private land
+// Results stay on this device (Cache Storage + a small index in localStorage). They are never uploaded to our site.
+const isPrivate = k => typeof k === "string" && k.startsWith("p:");
+const privUrl = k => "private/" + encodeURIComponent(k);
+const privList = () => { try { return JSON.parse(store.get("dp.private")) || []; } catch { return []; } };
+function fillAreas(sel) {
+  const mine = privList(), opt = a => `<option value="${esc(a.key)}">${esc(a.name)}</option>`;
+  for (const a of Object.values(cache)) if (a.private && !mine.some(m => m.key === a.key)) mine.push(a);
+  $("area").innerHTML = (mine.length ? `<optgroup label="Private land">${mine.map(opt).join("")}</optgroup>` : "") + `<optgroup label="Public land">${MANIFEST.areas.map(opt).join("")}</optgroup>`;
+  $("area").value = sel;
+}
+function privSummary() {
+  const el = document.createElement("div"), m = AREA.mix, parts = [["hardwoods", m.woods], ["pine or mixed", m.pine], ["field", m.field], ["other", m.other]].filter(x => x[1] >= 3).map(x => `${x[1]}% ${x[0]}`);
+  const w = [];
+  if (!AREA.pins.length) w.push("No safe sit found here. Everything is open field, or too close to a house or road. Try a bigger area or move the pin.");
+  if (AREA.weak) w.push("Little bedding cover shows on the maps here, so treat these as rough guesses.");
+  if (AREA.missing.includes("houses")) w.push("House locations didn't load. Check for homes before you hunt any of these.");
+  const other = AREA.missing.filter(x => x !== "houses"); if (other.length) w.push(`Didn't load: ${other.join(", ")}. Scored without it.`);
+  el.className = "sum";
+  el.innerHTML = `<div><b>${AREA.acres} acres</b> · ${parts.join(", ")}</div>
+    <div class="k">${AREA.usable} acres can hold a stand, after leaving 150 yd around houses and 75 yd along roads.${AREA.drawn ? "" : " The circle isn't a property line: only hunt land you have permission for."}${AREA.lines ? ` Lines from ${esc(AREA.lines)} tax maps, which can be off by several yards. Not a survey.` : ""}</div>
+    ${AREA.clipped ? `<div class="warn">⚠ This property is bigger than one scan covers. Scored the part within a mile of your pin.</div>` : ""}
+    ${w.map(x => `<div class="warn">⚠ ${esc(x)}</div>`).join("")}<div><button class="link" type="button">Delete this property</button></div>`;
+  const b = el.querySelector(".link");
+  b.onclick = async () => {
+    if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = "Tap again to delete"; setTimeout(() => { delete b.dataset.sure; b.textContent = "Delete this property"; }, 4000); return; }
+    const k = AREA.key; store.set("dp.private", JSON.stringify(privList().filter(x => x.key !== k))); delete cache[k];
+    try { await (await caches.open("dp-private")).delete(privUrl(k)); } catch {}
+    const to = MANIFEST.areas[0].key; fillAreas(to); showArea(to);
+  };
+  return el;
+}
+
+// Understands "34.25, -86.72", "34.25° N, 86.72° W", 34°15'23"N 86°43'12"W, and full Google/Apple Maps links.
+function parsePin(text) {
+  let t = String(text).trim(); try { t = decodeURIComponent(t); } catch {}
+  const ok = (a, b) => { a = +a; b = +b; if (b > 60 && b < 130) b = -b; return a > 24 && a < 50 && b < -66 && b > -126 ? [a, b] : null; };
+  if (/maps\.app\.goo\.gl|goo\.gl\/maps|maps\.apple(\.com)?\/p\//i.test(t) && !/-?\d+\.\d{3,}/.test(t)) return { err: "That's a short share link, which hides the location. In the map app, copy the coordinates instead and paste those." };
+  const N = "(-?\\d{1,3}\\.\\d+)"; let m, r;
+  if (/https?:|maps\./i.test(t)) for (const re of [new RegExp(`!3d${N}!4d${N}`), new RegExp(`(?:coordinate|ll|q|query|daddr|destination|center|address)=(?:loc:)?${N},\\s*\\+?${N}`), new RegExp(`/(?:place|search|dir/)/?${N},\\s*\\+?${N}`), new RegExp(`@${N},${N}`)]) if ((m = t.match(re)) && (r = ok(m[1], m[2]))) return { ll: r };
+  m = [...t.matchAll(/(\d{1,3})\s*°\s*(\d{1,2})\s*['′’]\s*(?:(\d{1,2}(?:\.\d+)?)\s*(?:["″”]|'')\s*)?([NSEW])/gi)];
+  if (m.length >= 2) { const v = m.slice(0, 2).map(x => (+x[1] + x[2] / 60 + (x[3] || 0) / 3600) * (/[SW]/i.test(x[4]) ? -1 : 1)); if (r = ok(v[0], v[1])) return { ll: r }; }
+  if ((m = t.match(/(-?\d{1,2}\.\d+)\s*°?\s*N?\s*[, ]\s*([-–−]?\d{2,3}\.\d+)\s*°?\s*W?/i)) && (r = ok(m[1], m[2].replace(/[–−]/, "-")))) return { ll: r };
+  return { err: "Couldn't find a location in that. Paste coordinates like 34.2350, -86.9350." };
+}
+
+// ---- parcel lines (county tax maps). Owner names are only compared to join adjoining parcels; never shown or saved.
+let PARCELS = null;
+const ringsOf = g => g.type === "Polygon" ? [g.coordinates] : g.type === "MultiPolygon" ? g.coordinates : [];
+const inRings = (x, y, rings) => { let c = false; for (const r of rings) for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > y) !== (r[j][1] > y) && x < (r[j][0] - r[i][0]) * (y - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c; };
+const hitParcel = (ps, ll) => ps.filter(p => p.polys.some(r => inRings(ll[1], ll[0], r))).sort((a, b) => a.acres - b.acres)[0];
+function toParcel(f, own) {
+  const polys = ringsOf(f.geometry); let a = 0, x0 = 180, y0 = 90, x1 = -180, y1 = -90;
+  for (const rs of polys) rs.forEach((r, k) => { let s = 0; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { s += r[j][0] * r[i][1] - r[i][0] * r[j][1]; x0 = Math.min(x0, r[i][0]); x1 = Math.max(x1, r[i][0]); y0 = Math.min(y0, r[i][1]); y1 = Math.max(y1, r[i][1]); } a += (k ? -1 : 1) * Math.abs(s) / 2; });
+  const o = own ? String(f.properties?.[own] ?? "").toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim() : "";
+  return { id: JSON.stringify(polys[0]?.[0]?.slice(0, 3)) + a.toFixed(12), polys, box: [x0, y0, x1, y1], acres: a * 111320 * 111320 * Math.cos(y0 * Math.PI / 180) / 4046.86, own: o.length > 3 && !/^(UNKNOWN|NONE|NO OWNER)/.test(o) ? o : "" };
+}
+async function arc(url, params) {
+  const r = await fetch(`${url}/query?` + new URLSearchParams({ inSR: 4326, outSR: 4326, spatialRel: "esriSpatialRelIntersects", returnGeometry: "true", f: "geojson", ...params }), { signal: AbortSignal.timeout(15000) });
+  const j = await r.json(); if (!j.features) throw new Error("bad answer"); return j.features;
+}
+function touching(a, b, m = 30) {  // within ~30 m, so a county road between two fields still counts as joined
+  const ky = 111320, kx = ky * Math.cos(a.box[1] * Math.PI / 180), dx = m / kx, dy = m / ky;
+  if (a.box[0] - dx > b.box[2] || b.box[0] - dx > a.box[2] || a.box[1] - dy > b.box[3] || b.box[1] - dy > a.box[3]) return false;
+  const near = (P, Q) => { for (const ps of P.polys) for (const r of ps) for (const v of r) for (const qs of Q.polys) for (const q of qs) for (let i = 1; i < q.length; i++) {
+    const X = (v[0] - q[i - 1][0]) * kx, Y = (v[1] - q[i - 1][1]) * ky, U = (q[i][0] - q[i - 1][0]) * kx, V = (q[i][1] - q[i - 1][1]) * ky, t = Math.max(0, Math.min(1, (X * U + Y * V) / (U * U + V * V || 1))); if (Math.hypot(X - t * U, Y - t * V) <= m) return true; } return false; };
+  return near(a, b) || near(b, a);
+}
+async function findProperty(ll) {
+  PARCELS = PARCELS || await (await fetch("parcels.json")).json();
+  const pt = { geometry: `${ll[1]},${ll[0]}`, geometryType: "esriGeometryPoint" };
+  const c = (await arc("https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/1", { ...pt, outFields: "GEOID,NAME", returnGeometry: "false" }))[0]?.properties;
+  const src = PARCELS[c?.GEOID]; if (!src) return { none: c?.NAME || "this area" };
+  const fields = src.own || src.id || "OBJECTID", first = (await arc(src.url, { ...pt, outFields: fields })).filter(f => f.geometry).map(f => toParcel(f, src.own)), home = hitParcel(first, ll) || first[0];
+  if (!home) return { none: c.NAME, gap: true };
+  let all = new Map([[home.id, home]]), pick = new Set([home.id]), reach = [...home.box];
+  for (let round = 0; round < 3; round++) {
+    const dy = .0035, dx = .0042, env = [reach[0] - dx, reach[1] - dy, reach[2] + dx, reach[3] + dy]; if (env[2] - env[0] > .07 || env[3] - env[1] > .06) break;
+    for (const f of await arc(src.url, { geometry: env.join(","), geometryType: "esriGeometryEnvelope", outFields: fields })) if (f.geometry) { const p = toParcel(f, src.own); if (!all.has(p.id)) all.set(p.id, p); }
+    let grew = false, more = true;
+    if (home.own) while (more) { more = false; for (const p of all.values()) if (!pick.has(p.id) && p.own === home.own && [...pick].some(k => touching(all.get(k), p))) { pick.add(p.id); more = grew = true; for (let i = 0; i < 2; i++) { reach[i] = Math.min(reach[i], p.box[i]); reach[i + 2] = Math.max(reach[i + 2], p.box[i + 2]); } } }
+    if (!grew) break;
+  }
+  return { county: c.NAME, copy: !!src.copy, joined: !!home.own, all: [...all.values()], pick };
+}
+
+let DRAFT = null, scoutWorker = null;  // { ll, radius (0 = property lines), poly, drawing, layer, prop, seq }
+function say(msg, err) { $("scoutmsg").textContent = msg; $("scoutmsg").classList.toggle("err", !!err); }
+const picked = d => d.prop?.all ? d.prop.all.filter(p => d.prop.pick.has(p.id)) : [];
+function drawDraft(fit) {
+  const d = DRAFT; if (!d) return; d.layer.clearLayers();
+  const poly = d.poly.length ? d.poly : null, st = { color: "#ffffff", weight: 2.5, dashArray: "6 5", fillColor: "#2563eb", fillOpacity: .12, interactive: false }, lines = !poly && !d.drawing && d.radius === 0 && d.prop?.all;
+  const flip = rs => rs.map(r => r.map(v => [v[1], v[0]]));
+  if (poly) { (poly.length > 2 ? L.polygon(poly, st) : L.polyline(poly, st)).addTo(d.layer); poly.forEach(p => L.circleMarker(p, { radius: 5, color: "#fff", weight: 2, fillColor: "#2563eb", fillOpacity: 1, interactive: false }).addTo(d.layer)); }
+  else if (lines) {
+    for (const p of d.prop.all) if (!d.prop.pick.has(p.id)) L.polygon(p.polys.map(flip), { color: "#d97706", weight: 1.2, opacity: .8, fill: false, interactive: false }).addTo(d.layer);
+    for (const p of picked(d)) L.polygon(p.polys.map(flip), { color: "#ffffff", weight: 3, fillColor: "#2563eb", fillOpacity: .28, interactive: false }).addTo(d.layer);
+  } else if (d.ll && d.radius) L.circle(d.ll, { radius: d.radius, ...st }).addTo(d.layer);
+  if (d.ll) { const m = L.marker(d.ll, { draggable: !poly, icon: L.divIcon({ className: "", html: `<div class="mk spot">●</div>`, iconSize: [26, 26], iconAnchor: [13, 13] }) }).addTo(d.layer); m.on("dragend", () => setPin([m.getLatLng().lat, m.getLatLng().lng])); }
+  if (fit && d.ll) { const ps = lines ? picked(d) : []; if (ps.length) map.fitBounds(L.latLngBounds(ps.flatMap(p => [[p.box[1], p.box[0]], [p.box[3], p.box[2]]])), { padding: [30, 30], maxZoom: 17 }); else map.fitBounds(L.latLng(d.ll).toBounds((d.radius || 600) * 2.3)); }
+}
+function sayProperty() {
+  const ps = picked(DRAFT), ac = ps.reduce((s, p) => s + p.acres, 0);
+  say(!ps.length ? "Nothing selected. Tap a parcel on the map." : `${ps.length} parcel${ps.length > 1 ? "s" : ""}, ${ac < 10 ? ac.toFixed(1) : Math.round(ac)} acres${ps.length > 1 && DRAFT.prop.joined && !DRAFT.prop.touched ? " (joined: same owner)" : ""}. Tap parcels to add or remove.${DRAFT.prop.copy ? " These lines are from a copy that may be out of date." : ""}`, !ps.length);
+}
+function setMode(r) { DRAFT.radius = r; document.querySelectorAll(".rad").forEach(x => x.setAttribute("aria-pressed", +x.dataset.r === r)); }
+async function lookup(fit) {
+  const d = DRAFT, seq = d.seq = (d.seq || 0) + 1, ll = d.ll; d.prop = null; d.busy = (async () => {
+    say("Looking up property lines…"); drawDraft(fit);
+    let p; try { p = await findProperty(ll); } catch { p = { fail: true }; }
+    if (DRAFT !== d || d.seq !== seq) return;
+    if (p.all) { d.prop = p; drawDraft(true); return sayProperty(); }
+    if (d.radius !== 0 || d.drawing || d.poly.length) return;
+    setMode(600); drawDraft(true);
+    say(p.fail ? "The county's property map isn't answering. Using a circle; you can also draw the line." : p.gap ? "No parcel at that exact spot, maybe a road. Move the pin, or use this circle." : `No property lines available for ${p.none}. Using a circle; you can also draw the line.`, true);
+  })(); return d.busy;
+}
+function setPin(ll, fit) { const d = DRAFT; d.ll = ll; d.prop = null; $("pinin").value = `${ll[0].toFixed(5)}, ${ll[1].toFixed(5)}`; say(""); if (d.radius === 0 && !d.drawing) lookup(fit); else drawDraft(fit); }
+function setDrawing(on) {
+  DRAFT.drawing = on; DRAFT.poly = [];
+  $("scoutdraw").textContent = on ? "Clear line" : "Draw property line";
+  say(on ? "Tap each corner of the property on the map, then Find sits." : ""); drawDraft(); if (!on && DRAFT.ll && DRAFT.radius === 0 && !DRAFT.prop) lookup();
+}
+function closeScout() {
+  if (scoutWorker) { scoutWorker.terminate(); scoutWorker = null; }
+  if (DRAFT) map.removeLayer(DRAFT.layer); DRAFT = null;
+  $("scoutform").reset(); $("scoutform").hidden = true; $("scoutopen").hidden = false; $("scoutgo").disabled = false; $("scoutdraw").textContent = "Draw property line"; say("");
+}
+function initScout() {
+  $("scoutopen").onclick = () => { DRAFT = { ll: null, radius: 0, poly: [], drawing: false, prop: null, layer: L.layerGroup().addTo(map) }; setMode(0); $("scoutopen").hidden = true; $("scoutform").hidden = false; $("pinin").focus({ preventScroll: true }); };
+  $("scoutcancel").onclick = closeScout;
+  const fromText = () => { const r = parsePin($("pinin").value); if (r.ll) setPin(r.ll, true); else say(r.err, true); return !!r.ll; };
+  let last = ""; const typed = () => { const v = $("pinin").value.trim(); if (v && v !== last && DRAFT) { fromText(); last = $("pinin").value.trim(); } };
+  $("pinin").addEventListener("paste", () => setTimeout(typed, 0));
+  $("pinin").addEventListener("change", typed);
+  document.querySelectorAll(".rad").forEach(b => b.onclick = () => { if (scoutWorker) return; if (DRAFT.drawing) setDrawing(false); setMode(+b.dataset.r); say(""); if (DRAFT.radius === 0 && DRAFT.ll) { if (DRAFT.prop) { drawDraft(true); sayProperty(); } else lookup(true); } else drawDraft(true); });
+  $("scoutdraw").onclick = () => { if (!scoutWorker) setDrawing(!DRAFT.drawing); };
+  $("scouthere").onclick = () => { if (!navigator.geolocation) return say("Location isn't available in this browser.", true); say("Getting your location…");
+    navigator.geolocation.getCurrentPosition(p => DRAFT && setPin([p.coords.latitude, p.coords.longitude], true), () => say("Couldn't get your location. Allow location for this site in your browser settings.", true), { enableHighAccuracy: true, timeout: 15000 }); };
+  map.on("click", e => { const d = DRAFT; if (!d || scoutWorker) return; const ll = [e.latlng.lat, e.latlng.lng];
+    if (d.drawing) { d.poly.push(ll); return drawDraft(); }
+    const p = d.radius === 0 && d.prop?.all && hitParcel(d.prop.all, ll);
+    if (p) { d.prop.touched = true; d.prop.pick.has(p.id) ? d.prop.pick.delete(p.id) : d.prop.pick.add(p.id); drawDraft(); return sayProperty(); }
+    setPin(ll); });
+  $("scoutform").onsubmit = async e => { e.preventDefault(); if (scoutWorker || $("scoutgo").disabled) return; $("scoutgo").disabled = true; try { if (!DRAFT.poly.length && !DRAFT.ll && !fromText()) return; await DRAFT?.busy; } finally { $("scoutgo").disabled = false; } if (DRAFT) runScout(); };
+}
+function runScout() {
+  const d = DRAFT, ps = d.radius === 0 && !d.drawing ? picked(d) : []; let ll = d.ll, radius = d.radius, polys = null, clipped = false;
+  if (d.drawing) { if (d.poly.length < 3) return say("Tap at least 3 corners to close the property line.", true); polys = [[[...d.poly, d.poly[0]].map(p => [p[1], p[0]])]]; }
+  else if (d.radius === 0) { if (!ps.length) return say("Tap a parcel on the map first, or pick a circle size.", true); polys = ps.flatMap(p => p.polys); }
+  if (polys) {
+    const pts = polys.flatMap(rs => rs[0].map(p => [p[1], p[0]])), c = L.latLngBounds(pts).getCenter(), far = o => Math.max(...pts.map(p => map.distance(p, o)));
+    const mid = [c.lat, c.lng]; radius = far(mid); if (radius > 1600) { clipped = true; radius = 1600; ll = ll && !d.drawing ? ll : mid; } else ll = mid; radius = Math.max(radius, 60);
+  }
+  const at = d.ll || ll, name = $("scoutname").value.trim() || `Property ${at[0].toFixed(3)}, ${at[1].toFixed(3)}`, lines = ps.length ? d.prop.county : null;
+  $("scoutgo").disabled = true; say("Loading terrain and cover for this spot…");
+  const w = scoutWorker = new Worker("scout.js"), fail = m => { w.terminate(); if (scoutWorker === w) { scoutWorker = null; $("scoutgo").disabled = false; say(m, true); } };
+  w.onerror = () => fail("The scout couldn't start. Reload the page and try again.");
+  w.onmessage = async ({ data }) => {
+    if (data.step) return say(data.step === "model" ? "Simulating deer travel…" : `Loaded ${data.step}…`);
+    if (data.error) return fail(data.error);
+    const key = "p:" + Date.now().toString(36), empty = { type: "FeatureCollection", features: [] };
+    const ring = polys ? null : Array.from({ length: 73 }, (_, k) => { const p = offset(ll, k * 5, radius); return [p[1], p[0]]; });
+    const area = { ...data.done, key, name, private: true, drawn: !!polys, lines, clipped, lat: +ll[0].toFixed(5), lon: +ll[1].toFixed(5), note: "Ranked against the rest of this property only, not against public-land pins.", spots: [], routes: empty, spotRoutes: empty, public: { type: "Feature", properties: {}, geometry: { type: "MultiPolygon", coordinates: polys || [[ring]] } } };
+    cache[key] = area; let kept = true;
+    try { await (await caches.open("dp-private")).put(privUrl(key), new Response(JSON.stringify(area), { headers: { "Content-Type": "application/json" } })); store.set("dp.private", JSON.stringify([{ key, name }, ...privList()])); } catch { kept = false; }
+    closeScout(); fillAreas(key); await showArea(key);
+    if (!kept) $("foot").textContent += " This browser wouldn't save it, so it will be gone when you close the page.";
+  };
+  w.postMessage({ lat: ll[0], lon: ll[1], radius, polys });
 }
 
 // ------------------------------------------------------------------ GPS + GPX
@@ -615,7 +824,7 @@ function downloadGpx() {
   const gpx = `<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="DeerPins" xmlns="http://www.topografix.com/GPX/1/1">${pins.join("")}${spots.join("")}${trk(AREA.routes, f => `Walk-in Pin ${f.properties.rank}`)}</gpx>`;
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([gpx], { type: "application/gpx+xml" }));
-  a.download = `deer-pins-${AREA.key}.gpx`; document.body.appendChild(a); a.click(); a.remove();
+  a.download = `deer-pins-${AREA.key.replace(/[^a-z0-9]+/gi, "-")}.gpx`; document.body.appendChild(a); a.click(); a.remove();
 }
 
 // Auto-unlock with a remembered passphrase.

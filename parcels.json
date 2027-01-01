@@ -1,0 +1,143 @@
+{
+"01009": {
+"name": "Blount",
+"url": "https://al08portal.kcsgis.com/al08server/rest/services/Blount_Parcels/MapServer/0",
+"own": "Owner"
+},
+"01033": {
+"name": "Colbert",
+"url": "https://al20portal.kcsgis.com/al20server/rest/services/Internal/Colbert_Parcels/MapServer/1",
+"own": "Owner"
+},
+"01043": {
+"name": "Cullman",
+"url": "https://al25portal.kcsgis.com/al25server/rest/services/Mapping/Cullman_Parcels/MapServer/0",
+"own": "Owner"
+},
+"01049": {
+"name": "DeKalb",
+"url": "https://al28portal.kcsgis.com/al28server/rest/services/Dekalb_Public_ISV/MapServer/48",
+"own": "Owner"
+},
+"01069": {
+"name": "Houston",
+"url": "https://al38portal.kcsgis.com/al38server/rest/services/Houston_Parcels/MapServer/0",
+"own": "Owner"
+},
+"01077": {
+"name": "Lauderdale",
+"url": "https://al41portal.kcsgis.com/al41server/rest/services/Lauderdale_Parcels/MapServer/0",
+"own": "Owner"
+},
+"01095": {
+"name": "Marshall",
+"url": "https://al50portal.kcsgis.com/al50server/rest/services/Marshall_Public_ISV/MapServer/118",
+"own": "Owner"
+},
+"01103": {
+"name": "Morgan",
+"url": "https://al52portal.kcsgis.com/al52server/rest/services/Mapping/Morgan_Public_ISV/MapServer/132",
+"own": "Owner"
+},
+"01121": {
+"name": "Talladega",
+"url": "https://al61portal.kcsgis.com/al61server/rest/services/Talladega_Public_ISV/MapServer/51",
+"own": "Owner"
+},
+"01073": {
+"name": "Jefferson",
+"url": "https://jccgis.jccal.org/server/rest/services/Basemap/Parcels/MapServer/0",
+"own": "OWNERNAME"
+},
+"01083": {
+"name": "Limestone",
+"url": "https://gis.limestonecounty-al.gov/arcgis/rest/services/Limestone_Parcels/MapServer/0",
+"own": "OwnerName"
+},
+"01097": {
+"name": "Mobile",
+"url": "https://services8.arcgis.com/HND1NcQt6vgOGn1z/arcgis/rest/services/MCRC_Public_Parcels/FeatureServer/0"
+},
+"01065": {
+"name": "Hale",
+"url": "https://services9.arcgis.com/AhiZvN2uMZkZVfSu/arcgis/rest/services/Hale_Web_Service/FeatureServer/10",
+"own": "OWNERNAME"
+},
+"01019": {
+"name": "Cherokee",
+"url": "https://web3.kcsgis.com/kcsgis/rest/services/Cherokee/Public/MapServer/116",
+"own": "Owner"
+},
+"01055": {
+"name": "Etowah",
+"url": "https://web3.kcsgis.com/kcsgis/rest/services/Etowah/Etowah_Public_ISV/MapServer/91",
+"own": "Owner"
+},
+"01115": {
+"name": "St. Clair",
+"url": "https://web3.kcsgis.com/kcsgis/rest/services/StClair/Public/MapServer/57"
+},
+"01133": {
+"name": "Winston",
+"url": "https://web3.kcsgis.com/kcsgis/rest/services/Winston/Winston_Public_ISV/MapServer/141",
+"own": "Owner"
+},
+"01003": {
+"name": "Baldwin",
+"url": "https://web6.kcsgis.com/kcsgis/rest/services/Baldwin/Baldwin_Public_ISV/MapServer/31",
+"own": "Owner"
+},
+"01011": {
+"name": "Bullock",
+"url": "https://web6.kcsgis.com/kcsgis/rest/services/Bullock/Bullock_Public_ISV/MapServer/32",
+"own": "OwnerName"
+},
+"01059": {
+"name": "Franklin",
+"url": "https://web6.kcsgis.com/kcsgis/rest/services/Franklin/Franklin_Public_ISV/MapServer/105",
+"own": "Owner"
+},
+"01079": {
+"name": "Lawrence",
+"url": "https://web6.kcsgis.com/kcsgis/rest/services/Lawrence/Lawrence_Public_ISV/MapServer/49",
+"own": "Owner"
+},
+"01001": {
+"name": "Autauga",
+"url": "https://services.arcgis.com/MnKqAnOKsQTKesd4/arcgis/rest/services/2021_Election_Map_WFL1/FeatureServer/2",
+"copy": 1
+},
+"01031": {
+"name": "Coffee",
+"url": "https://services6.arcgis.com/D9ueyLZWrpjIBwr4/arcgis/rest/services/Coffee_County_WFL1/FeatureServer/18",
+"copy": 1,
+"id": "FID"
+},
+"01051": {
+"name": "Elmore",
+"url": "https://services9.arcgis.com/F8Xig6Pjld0x0gpn/arcgis/rest/services/OwnerParcel/FeatureServer/0",
+"copy": 1
+},
+"01071": {
+"name": "Jackson",
+"url": "https://services3.arcgis.com/7ScJ8q0HhcQyXcHe/arcgis/rest/services/Singing_River_Trail_Jackson_County_WFL1/FeatureServer/10",
+"own": "Owner",
+"copy": 1
+},
+"01089": {
+"name": "Madison",
+"url": "https://services7.arcgis.com/y6YW10u0XkJDr4YY/arcgis/rest/services/Parcels_North_Alabama/FeatureServer/3",
+"copy": 1
+},
+"01101": {
+"name": "Montgomery",
+"url": "https://services7.arcgis.com/xNUwUjOJqYE54USz/arcgis/rest/services/Sex_Offender_Residential_Restrictions_WFL1/FeatureServer/3",
+"own": "OwnerName",
+"copy": 1
+},
+"01125": {
+"name": "Tuscaloosa",
+"url": "https://services9.arcgis.com/Q5V2C5fEuDrI64Ui/arcgis/rest/services/E911Online2Temp/FeatureServer/37",
+"copy": 1
+}
+}
