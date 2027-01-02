@@ -113,6 +113,14 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
 .foot { padding: 12px 16px 18px; font-size: 12px; color: var(--muted); }
 
 /* private-land scout */
+.saved { display: grid; gap: 6px; margin-top: 10px; } .saved[hidden] { display: none; }
+.saved h2 { margin: 0; font: 600 13px/1.2 var(--display); letter-spacing: 1.2px; text-transform: uppercase; color: var(--muted); }
+.saved .it { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+.saved button { border: 0; border-radius: 8px; background: var(--chip); padding: 9px 12px; cursor: pointer; text-align: left; }
+.saved .open { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .saved .open[aria-current="true"] { box-shadow: inset 0 0 0 2px var(--go); }
+.saved .del { color: var(--muted); } .saved .del.sure { background: #b42318; color: #fff; font-weight: 600; }
+.saved p { margin: 0; color: var(--muted); font-size: 12px; }
+#scoutform .animals, .sum .animals { grid-template-columns: repeat(3, 1fr); } .sum .animals { display: grid; }
 .scout { padding: 10px 16px; border-bottom: 1px solid var(--line); }
 .scout .btn { width: 100%; }
 #scoutform { display: grid; gap: 8px; }
@@ -190,9 +198,13 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
     <div id="scroll">
       <section class="scout" aria-label="Scout private land">
         <button class="btn ghost" id="scoutopen" type="button">Scout private land</button>
+        <div class="saved" id="saved" hidden></div>
         <form id="scoutform" autocomplete="off" hidden>
           <label class="k" for="pinin">Paste a pin from Google or Apple Maps, or tap the map</label>
           <input id="pinin" type="text" placeholder="34.2350, -86.9350" autocapitalize="none" spellcheck="false">
+          <div class="seg animals" role="group" aria-label="Animal">
+            <button type="button" class="ani" data-a="deer" aria-pressed="true">Deer</button><button type="button" class="ani" data-a="turkey" aria-pressed="false">Turkey</button><button type="button" class="ani" data-a="hog" aria-pressed="false">Hogs</button>
+          </div>
           <div class="seg" role="group" aria-label="What to score">
             <button type="button" class="rad" data-r="0" aria-pressed="true">Property lines</button>            <button type="button" class="rad" data-r="400" aria-pressed="false">¼ mi</button><button type="button" class="rad" data-r="600" aria-pressed="false">⅜ mi</button><button type="button" class="rad" data-r="800" aria-pressed="false">½ mi</button>
           </div>
@@ -214,8 +226,8 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
       </section>
       <div class="tools">
         <label><input type="checkbox" id="lyr-score" checked><i class="sw" style="background:#ff5000"></i> Stand score</label>
-        <label><input type="checkbox" id="lyr-movement" checked><i class="sw" style="background:#00c8ff"></i> Deer travel</label>
-        <label><input type="checkbox" id="lyr-bedding" checked><i class="sw" style="background:#ec40c8"></i> Bedding</label>
+        <label><input type="checkbox" id="lyr-movement" checked><i class="sw" style="background:#00c8ff"></i> <span id="lbl-movement">Deer travel</span></label>
+        <label><input type="checkbox" id="lyr-bedding" checked><i class="sw" style="background:#ec40c8"></i> <span id="lbl-bedding">Bedding</span></label>
         <label><input type="checkbox" id="lyr-routes" checked> Walk-ins</label>
         <button id="gps" type="button">◎ Me</button>
         <button id="gpx" type="button">GPX ↓</button>
@@ -320,7 +332,7 @@ async function start(pass) {
 }
 
 // ------------------------------------------------------------------ map
-let map, layers = {}, areaLayer, AREA, WX, SEL = { day: 0, sess: "am" };
+let LASTAN = "deer", map, layers = {}, areaLayer, AREA, WX, SEL = { day: 0, sess: "am" };
 function initMap() {
   map = L.map("map", { zoomControl: false, preferCanvas: true });
   L.control.zoom({ position: "topright" }).addTo(map);
@@ -375,8 +387,10 @@ async function beddingPatches(o) {
 async function showArea(key) {
   store.set("dp.area", key);
   $("list").innerHTML = `<div class="foot">Loading ${esc(key)}…</div>`;
-  AREA = await loadArea(key);
-  clearCone();
+  AREA = withAnimal(await loadArea(key));
+  const an = AREA.animal || "deer"; $("lbl-movement").textContent = { deer: "Deer travel", turkey: "Turkey travel", hog: "Hog travel" }[an]; $("lbl-bedding").textContent = an === "turkey" ? "Roosts" : "Bedding";
+listSaved();
+  if (an === "turkey" && LASTAN !== an) SEL.sess = "am"; LASTAN = an;  clearCone();
   if (areaLayer) map.removeLayer(areaLayer);
   for (const k of Object.keys(layers)) if (layers[k]) map.removeLayer(layers[k]);
   areaLayer = L.layerGroup().addTo(map);
@@ -445,7 +459,7 @@ function sessions(wx) {
         dPres: pres12 != null ? pres - pres12 : null, rainIn, rainBefore,
         pop: Math.max(...idx.map(j => H.precipitation_probability[j] ?? 0)), start: a, end: b,
       };
-      day_[k].move = movement(day_[k]);
+      day_[k].move = movement(day_[k], k);
     }
     if (day_.am || day_.pm) out.push(day_);
   });
@@ -453,7 +467,8 @@ function sessions(wx) {
 }
 
 // Area-wide deer movement outlook for a sit. Same for every pin; pins are re-ranked by wind fit.
-function movement(s) {
+function movement(s, when) {
+  const an = AREA?.animal || "deer"; if (an !== "deer") return outlook(s, an, when);
   let v = 50; const why = [];
   if (s.dTemp != null) {
     if (s.dTemp <= -10) { v += 20; why.push(`${Math.round(-s.dTemp)}°F colder than yesterday: big movement trigger`); }
@@ -478,9 +493,26 @@ function movement(s) {
   return { v, label, why };
 }
 
+function outlook(s, an, when) {
+  let v = 55; const why = [], add = (n, t) => { v += n; why.push(t); };
+  if (an === "turkey") {
+    if (when === "pm") add(-25, "Evenings are slow for gobblers: mornings are the hunt");
+    if (s.mph <= 8) add(12, "Calm enough to hear gobbling a long way"); else if (s.mph <= 14) add(-5, "Breezy: birds are harder to hear"); else add(-20, "Windy: tough to hear, so check fields and low spots");
+    if (s.rainIn > .08) add(-15, "Rain during the hunt: birds often stand out in open fields"); else if (s.rainBefore > .08) add(5, "Rain just ended: look for birds drying off in the open"); else if (s.pop < 25) add(8, "Dry");
+    if (s.dPres != null && s.dPres >= 1) add(8, "Pressure rising"); else if (s.dPres != null && s.dPres <= -3) add(-8, "Pressure dropping: less gobbling");
+    if (s.temp < 32) add(-8, "Cold morning: slower gobbling");
+  } else {
+    if (s.temp >= 80) add(-15, "Hot: hogs stay near mud and water until dark"); else if (s.temp <= 55) add(10, "Cool: hogs move and feed more in daylight");
+    if (s.rainBefore > .08 && s.rainIn < .05) add(15, "Soft ground after rain: good rooting and fresh tracks"); else if (s.rainIn > .3) add(-10, "Heavy rain during the sit");
+    if (s.mph < 3) add(0, "Near calm: your scent will pool and drift"); else if (s.mph <= 12) add(8, "Steady wind you can hunt"); else if (s.mph > 18) add(-12, "High wind");
+  }
+  v = Math.max(0, Math.min(100, v)); return { v, label: v >= 70 ? "Excellent" : v >= 55 ? "Good" : v >= 40 ? "Fair" : "Poor", why };
+}
+
 // How well a stand works for a given sit's wind. Wind should come FROM the bedding toward you.
 function windFit(p, s) {
   if (!s) return { f: 0.85, cls: "mid", txt: "no forecast" };
+  if (p.animal === "turkey") return SEL.sess === "pm" ? { f: p.when === "late" ? .85 : .6, cls: "mid", txt: p.when === "late" ? "slower" : "best at dawn" } : s.mph > 15 ? { f: .8, cls: "mid", txt: "too windy to hear" } : { f: 1, cls: "ok", txt: p.when === "dawn" ? "✓ fly-down" : "✓ mid-morning" };
   if (p.bed_deg == null) return { f: 0.8, cls: "mid", txt: "wind ?" };
   if (s.mph < 3) {
     const good = (SEL.sess === "pm" && p.bed_uphill === "up") || (SEL.sess === "am" && p.bed_uphill === "down");
@@ -544,7 +576,7 @@ function pctBadge(pct) {
 }
 function popup(p, ll, fit, isSpot) {
   const winds = p.best_wind?.length ? p.best_wind.join(" / ") : "?";
-  const walk = p.private ? (p.approach ? `<div><span class="k">Walk in</span> from the <b>${p.approach}</b> side, away from ${p.kind === "view" ? "where deer step out" : "the bedding"}</div>` : "") : p.walk_mi != null ? `<div><span class="k">Walk</span> ${p.walk_mi} mi · ~${p.walk_min} min from <b>${esc(p.park_on)}</b></div>` : `<div class="warn">No legal walk-in on public ground found.</div>`;
+  const walk = p.private ? (p.approach ? `<div><span class="k">Walk in</span> from the <b>${p.approach}</b> side, away from ${p.animal === "turkey" ? "the roost" : p.kind === "view" ? `where ${AREA.animal === "hog" ? "hogs" : "deer"} step out` : "the bedding"}</div>` : "") : p.walk_mi != null ? `<div><span class="k">Walk</span> ${p.walk_mi} mi · ~${p.walk_min} min from <b>${esc(p.park_on)}</b></div>` : `<div class="warn">No legal walk-in on public ground found.</div>`;
   let head = `<h3>Pin ${p.rank}</h3>`;
   if (isSpot) {
     const ov = p.overlap ? `<b style="color:var(--pine)">Overlaps model Pin ${p.nearest_pin}</b> (${p.nearest_pin_yd} yd)` : p.nearest_pin ? `Nearest model pin: Pin ${p.nearest_pin}, ${p.nearest_pin_yd.toLocaleString()} yd` : "";
@@ -552,7 +584,7 @@ function popup(p, ll, fit, isSpot) {
     head = `<h3>★ ${esc(p.name)}</h3>${p.notes ? `<div class="k">${esc(p.notes)}</div>` : ""}<div>Model rating ${pctBadge(p.percentile)} of legal ground</div><div>${ov}</div>${better}${(p.issues || []).map(c => `<div class="warn">⚠ ${esc(c)}</div>`).join("")}`;
   }
   return `<div class="pop">${head}
-    <div class="sit"><b>This sit:</b> <span class="tag ${fit.cls}">${esc(fit.txt)}</span> · best wind ${winds} (${p.kind === "view" ? "deer" : "bedding"} ${p.bedding_dir || "?"})</div>
+    <div class="sit"><b>This sit:</b> <span class="tag ${fit.cls}">${esc(fit.txt)}</span>${p.animal === "turkey" ? "" : ` · best wind ${winds} (${p.kind === "view" ? (AREA.animal === "hog" ? "hogs" : "deer") : "bedding"} ${p.bedding_dir || "?"})`}</div>
     ${p.shot ? `<div><span class="k">Likely shot</span> <b>${esc(p.shot.dir)}</b> · ~${p.shot.dist_yd} yd${p.shot.warn.length ? ` <span class="warn">· check backstop</span>` : ""}</div>` : ""}
     ${walk}<ul>${(p.reasons || []).map(r => `<li>${esc(r)}</li>`).join("")}</ul>
     ${p.thermal ? `<div class="k">${esc(p.thermal)}</div>` : ""}
@@ -562,7 +594,7 @@ function popup(p, ll, fit, isSpot) {
       <a href="https://maps.apple.com/?ll=${ll[0]},${ll[1]}&q=${encodeURIComponent(isSpot ? p.name : "Pin " + p.rank)}" target="_blank" rel="noopener">Apple Maps</a></div></div>`;
 }
 
-const TAGS = [[/^Long view/, "Long-view box"], [/^Saddle/, "Saddle"], [/^Side-hill bench/, "Bench"], [/^Bluff/, "Bluff break"], [/^Thick regrowth/, "Regrowth bedding"],
+const TAGS = [[/^Likely roost/, "Near a roost"], [/^Strut zone/, "Strut zone"], [/^On a likely morning/, "Morning route"], [/^Open hardwoods/, "Open hardwoods"], [/^Wet ground/, "Wet bottom"], [/^Long view/, "Long-view box"], [/^Saddle/, "Saddle"], [/^Side-hill bench/, "Bench"], [/^Bluff/, "Bluff break"], [/^Thick regrowth/, "Regrowth bedding"],
   [/^Prescribed burn this past/, "Fresh burn"], [/^Burned 2-3/, "Burn regrowth"], [/^Mature oak/, "Oaks"], [/^Private field/, "Field edge"],
   [/^Creek bottom/, "Creek crossing"], [/^Field edge/, "Field edge"], [/^Creek or drain/, "Creek crossing"], [/^Young or short pines/, "Pine cover"], [/^Heaviest/, "Top travel"], [/^Strong modeled/, "Travel corridor"], [/^Top 1%/, "Top travel"], [/^Top 10%/, "Travel corridor"]];
 function tags(p) {
@@ -641,7 +673,7 @@ function renderList(s) {
     }
   }
   const h = document.createElement("div"); h.className = "sect";
-  h.innerHTML = `<span>${s ? "Best pins for this sit" : "Pins by stand score"}</span><span>${ranked.filter(r => r.fit.cls === "ok").length} fit the wind</span>`;
+  h.innerHTML = `<span>${s ? "Best pins for this sit" : "Pins by stand score"}</span><span>${ranked.filter(r => r.fit.cls === "ok").length} ${AREA.animal === "turkey" ? "fit this hunt" : "fit the wind"}</span>`;
   frag.appendChild(h);
   ranked.forEach(({ f, p, fit }, i) => {
     const ll = [f.geometry.coordinates[1], f.geometry.coordinates[0]];
@@ -649,7 +681,7 @@ function renderList(s) {
       .bindPopup(popup(p, ll, fit, false)).addTo(layers.markers);
     m.on("popupopen", () => { drawCone(ll, p.shot); if (isPhone()) setSheet(false); });  // cone stays after the popup closes, until another pin is opened
     frag.appendChild(mkRow(fit.cls + (p.kind === "view" ? " view" : ""), p.rank, esc(tags(p)),
-      `${p.private ? (p.shot ? `shot ${esc(p.shot.dir)} ~${p.shot.dist_yd} yd` : "private land") : `${p.walk_mi} mi walk · ${esc(p.park_on)}`} · best wind ${p.best_wind.join("/") || "?"}`,
+      `${p.private ? (p.shot ? `shot ${esc(p.shot.dir)} ~${p.shot.dist_yd} yd` : "private land") : `${p.walk_mi} mi walk · ${esc(p.park_on)}`}${p.animal === "turkey" ? "" : ` · best wind ${p.best_wind.join("/") || "?"}`}`,
       `<span class="tag ${fit.cls}">${esc(fit.txt)}</span>`, () => { map.setView(ll, 15); m.openPopup(); }));
   });
   $("list").replaceChildren(frag);
@@ -680,15 +712,55 @@ function privSummary() {
     <div class="k">${AREA.usable} acres can hold a stand${buf.length ? `, after leaving ${buf.join(" and ")}` : ""}.${AREA.drawn ? "" : " The circle isn't a property line: only hunt land you have permission for."}${AREA.approx ? " Built from 40-acre survey squares, not property lines: check the real boundary before you hunt." : ""}${AREA.lines ? ` Lines from ${esc(AREA.lines)} tax maps, which can be off by several yards. Not a survey.` : ""}</div>
     ${AREA.clipped ? `<div class="warn">⚠ This property is bigger than one scan covers. Scored the part within a mile of your pin.</div>` : ""}
     ${AREA.pins.some(f => f.properties.kind === "view") ? `<div class="k">Round pins are close sits on a travel route. Square pins are boxes with a long view over open ground.</div>` : ""}
-    ${w.map(x => `<div class="warn">⚠ ${esc(x)}</div>`).join("")}<div><button class="link" type="button">Delete this property</button></div>`;
-  const b = el.querySelector(".link");
-  b.onclick = async () => {
-    if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = "Tap again to delete"; setTimeout(() => { delete b.dataset.sure; b.textContent = "Delete this property"; }, 4000); return; }
-    const k = AREA.key; store.set("dp.private", JSON.stringify(privList().filter(x => x.key !== k))); delete cache[k];
-    try { await (await caches.open("dp-private")).delete(privUrl(k)); } catch {}
-    const to = MANIFEST.areas[0].key; fillAreas(to); showArea(to);
-  };
+    ${w.map(x => `<div class="warn">⚠ ${esc(x)}</div>`).join("")}`;
+  const tabs = document.createElement("div"); tabs.className = "seg animals"; tabs.setAttribute("role", "group"); tabs.setAttribute("aria-label", "Animal");
+  tabs.innerHTML = ANIMALS.map(([k, n]) => `<button type="button" data-a="${k}" aria-pressed="${k === (AREA.animal || "deer")}">${n}</button>`).join("");
+  tabs.querySelectorAll("button").forEach(b => b.onclick = () => switchAnimal(b.dataset.a, b)); el.prepend(tabs);
+  const msg = document.createElement("div"); msg.className = "k"; msg.id = "animsg"; msg.setAttribute("role", "status"); tabs.after(msg);
+  const note = { turkey: "Built for spring gobblers. Setups are for calling at shotgun range, and nobody has checked them against real birds yet.", hog: "Nobody has checked the hog sits against real sign yet." }[AREA.animal]; if (note) { const d = document.createElement("div"); d.className = "k"; d.textContent = note; el.append(d); }
+  if ((AREA.v || 0) < SCOUT_V) { const d = document.createElement("div"); d.innerHTML = `<button class="link" type="button">Update this scan with the newest model</button>`; d.firstChild.onclick = e => switchAnimal(AREA.animal || "deer", e.target, true); el.append(d); }
   return el;
+}
+
+// ---- saved land: one entry per property, holding a scan for each animal looked at so far
+const ANIMALS = [["deer", "Deer"], ["turkey", "Turkey"], ["hog", "Hogs"]], SCOUT_V = 3;
+const withAnimal = a => a.private && a.scans ? Object.assign(a, a.scans[a.animal]) : a;
+async function keepArea(a) {
+  const { pins, overlays, mix, acres, usable, weak, missing, v, ...rest } = a, body = a.scans ? rest : a;
+  await (await caches.open("dp-private")).put(privUrl(a.key), new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } }));
+  navigator.storage?.persist?.().catch(() => {});  // ask the browser not to clear it when space runs low
+}
+function listSaved() {
+  const mine = privList(), el = $("saved"); el.hidden = !mine.length || !$("scoutform").hidden; if (!mine.length) return el.replaceChildren();
+  const h = document.createElement("h2"); h.textContent = "Saved land"; const foot = document.createElement("p"); foot.textContent = "Saved only in this browser. Nobody else with the link can see it.";
+  el.replaceChildren(h, ...mine.map(m => {
+    const d = document.createElement("div"); d.className = "it"; d.innerHTML = `<button type="button" class="open" aria-current="${m.key === AREA?.key}">${esc(m.name)}</button><button type="button" class="del" aria-label="Delete ${esc(m.name)}">Delete</button>`;
+    d.querySelector(".open").onclick = async () => { $("area").value = m.key; try { await showArea(m.key); } catch (e) { foot.textContent = e.message; } };
+    const x = d.querySelector(".del"); x.onclick = () => { if (x.dataset.sure) return dropSaved(m.key); x.dataset.sure = 1; x.classList.add("sure"); x.textContent = "Tap again"; setTimeout(() => { delete x.dataset.sure; x.classList.remove("sure"); x.textContent = "Delete"; }, 4000); };
+    return d; }), foot);
+}
+async function dropSaved(k) {
+  store.set("dp.private", JSON.stringify(privList().filter(x => x.key !== k))); delete cache[k];
+  try { await (await caches.open("dp-private")).delete(privUrl(k)); } catch {}
+  if (AREA?.key === k) { const to = MANIFEST.areas[0].key; fillAreas(to); await showArea(to); } else { fillAreas(AREA.key); listSaved(); }
+}
+let switching = false;
+async function switchAnimal(an, btn, fresh) {
+  const a = AREA; if (switching || scoutWorker || (an === (a.animal || "deer") && !fresh)) return; 
+  if (!a.scans) { a.scans = { deer: { pins: a.pins, overlays: a.overlays, mix: a.mix, acres: a.acres, usable: a.usable, weak: a.weak, missing: a.missing, v: a.v || 0 } }; a.animal = "deer"; }
+  if (!a.scans[an] || (a.scans[an].v || 0) < SCOUT_V || fresh) {
+    switching = true; const ring = a.public.geometry.coordinates, c = L.latLng(a.lat, a.lon), far = Math.max(...ring.flatMap(r => r[0].map(p => map.distance([p[1], p[0]], c))));
+    try { a.scans[an] = await runWorker({ lat: a.lat, lon: a.lon, radius: a.clipped ? 1600 : Math.max(60, Math.min(1600, far)), polys: a.drawn ? ring : null, approx: !!a.approx, animal: an }, t => { const m = $("animsg"); if (m) m.textContent = t; }); }
+    catch (e) { const m = $("animsg"); if (m) m.textContent = e.message; return; } finally { switching = false; }
+  }
+  a.animal = an; try { await keepArea(a); } catch {}
+  if (AREA === a) await showArea(a.key);
+}
+function runWorker(req, tell) {
+  return new Promise((ok, no) => { const w = scoutWorker = new Worker("scout.js"), end = f => v => { w.terminate(); if (scoutWorker === w) scoutWorker = null; f(v); };
+    w.onerror = () => end(no)(new Error("The scout couldn't start. Reload the page and try again."));
+    w.onmessage = ({ data }) => { if (data.step) tell(data.step === "model" ? `Simulating ${{ turkey: "turkey", hog: "hog" }[req.animal] || "deer"} travel…` : `Loading ${data.step}…`); else if (data.error) end(no)(new Error(data.error)); else end(ok)({ ...data.done, v: SCOUT_V }); };
+    w.postMessage(req); });
 }
 
 // Understands "34.25, -86.72", "34.25° N, 86.72° W", 34°15'23"N 86°43'12"W, and full Google/Apple Maps links.
@@ -805,11 +877,12 @@ function setDrawing(on) {
 function closeScout() {
   if (scoutWorker) { scoutWorker.terminate(); scoutWorker = null; }
   if (DRAFT) map.removeLayer(DRAFT.layer); DRAFT = null;
-  $("scoutform").reset(); $("scoutform").hidden = true; $("scoutopen").hidden = false; $("scoutgo").disabled = false; $("scoutdraw").textContent = "Draw property line"; say("");
+  $("scoutform").reset(); $("scoutform").hidden = true; $("scoutopen").hidden = false; $("scoutgo").disabled = false; $("scoutdraw").textContent = "Draw property line"; say(""); listSaved();
 }
 function initScout() {
-  $("scoutopen").onclick = () => { DRAFT = { ll: null, radius: 0, poly: [], drawing: false, prop: null, layer: L.layerGroup().addTo(map) }; setMode(0); $("scoutopen").hidden = true; $("scoutform").hidden = false; $("pinin").focus({ preventScroll: true }); };
+  $("scoutopen").onclick = () => { DRAFT = { ll: null, radius: 0, poly: [], drawing: false, prop: null, layer: L.layerGroup().addTo(map) }; setMode(0); $("scoutopen").hidden = true; $("saved").hidden = true; $("scoutform").hidden = false; $("pinin").focus({ preventScroll: true }); };
   $("scoutcancel").onclick = closeScout;
+  document.querySelectorAll(".ani").forEach(b => b.onclick = () => document.querySelectorAll(".ani").forEach(x => x.setAttribute("aria-pressed", x === b)));
   const fromText = () => { const r = parsePin($("pinin").value); if (r.ll) setPin(r.ll, true); else say(r.err, true); return !!r.ll; };
   let last = ""; const typed = () => { const v = $("pinin").value.trim(); if (v && v !== last && DRAFT) { fromText(); last = $("pinin").value.trim(); } };
   $("pinin").addEventListener("paste", () => setTimeout(typed, 0));
@@ -835,20 +908,16 @@ function runScout() {
   }
   const at = d.ll || ll, name = $("scoutname").value.trim() || `Property ${at[0].toFixed(3)}, ${at[1].toFixed(3)}`, approx = !!(ps.length && d.prop.approx), lines = ps.length && !approx ? d.prop.county : null;
   $("scoutgo").disabled = true; say("Loading terrain and cover for this spot…");
-  const w = scoutWorker = new Worker("scout.js"), fail = m => { w.terminate(); if (scoutWorker === w) { scoutWorker = null; $("scoutgo").disabled = false; say(m, true); } };
-  w.onerror = () => fail("The scout couldn't start. Reload the page and try again.");
-  w.onmessage = async ({ data }) => {
-    if (data.step) return say(data.step === "model" ? "Simulating deer travel…" : `Loading ${data.step}…`);
-    if (data.error) return fail(data.error);
+  const animal = document.querySelector('.ani[aria-pressed="true"]').dataset.a;
+  runWorker({ lat: ll[0], lon: ll[1], radius, polys, approx, animal }, say).then(async scan => {
     const key = "p:" + Date.now().toString(36), empty = { type: "FeatureCollection", features: [] };
     const ring = polys ? null : Array.from({ length: 73 }, (_, k) => { const p = offset(ll, k * 5, radius); return [p[1], p[0]]; });
-    const area = { ...data.done, key, name, private: true, drawn: !!polys, approx, lines, clipped, lat: +ll[0].toFixed(5), lon: +ll[1].toFixed(5), note: "Ranked against the rest of this property only, not against public-land pins.", spots: [], routes: empty, spotRoutes: empty, public: { type: "Feature", properties: {}, geometry: { type: "MultiPolygon", coordinates: polys || [[ring]] } } };
+    const area = { key, name, private: true, animal, scans: { [animal]: scan }, drawn: !!polys, approx, lines, clipped, lat: +ll[0].toFixed(5), lon: +ll[1].toFixed(5), note: "Ranked against the rest of this property only, not against public-land pins.", spots: [], routes: empty, spotRoutes: empty, public: { type: "Feature", properties: {}, geometry: { type: "MultiPolygon", coordinates: polys || [[ring]] } } };
     cache[key] = area; let kept = true;
-    try { await (await caches.open("dp-private")).put(privUrl(key), new Response(JSON.stringify(area), { headers: { "Content-Type": "application/json" } })); store.set("dp.private", JSON.stringify([{ key, name }, ...privList()])); } catch { kept = false; }
+    try { await keepArea(area); store.set("dp.private", JSON.stringify([{ key, name }, ...privList()])); } catch { kept = false; }
     closeScout(); fillAreas(key); await showArea(key);
     if (!kept) $("foot").textContent += " This browser wouldn't save it, so it will be gone when you close the page.";
-  };
-  w.postMessage({ lat: ll[0], lon: ll[1], radius, polys, approx });
+  }).catch(e => { if (DRAFT === d) { $("scoutgo").disabled = false; say(e.message, true); } });
 }
 
 // ------------------------------------------------------------------ GPS + GPX
@@ -868,7 +937,7 @@ function locate() {
 function downloadGpx() {
   const x = esc;
   const wpt = (f, name, desc) => { const [lon, lat] = f.geometry.coordinates; return `<wpt lat="${lat}" lon="${lon}"><name>${x(name)}</name><desc>${x(desc)}</desc></wpt>`; };
-  const pins = AREA.pins.map(f => wpt(f, `Pin ${f.properties.rank}`, `${f.properties.reasons.join("; ")} | Best wind ${f.properties.best_wind.join("/")}`));
+  const pins = AREA.pins.map(f => wpt(f, `Pin ${f.properties.rank}`, `${f.properties.reasons.join("; ")} | ${f.properties.best_wind.length ? `Best wind ${f.properties.best_wind.join("/")}` : f.properties.thermal || ""}`));
   const spots = AREA.spots.map(f => wpt(f, `★ ${f.properties.name}`, `Model rating top ${(100 - f.properties.percentile).toFixed(0)}%`));
   const trk = (fc, label) => fc.features.map(f => `<trk><name>${x(label(f))}</name><trkseg>${f.geometry.coordinates.map(([lo, la]) => `<trkpt lat="${la.toFixed(6)}" lon="${lo.toFixed(6)}"/>`).join("")}</trkseg></trk>`).join("");
   const gpx = `<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="DeerPins" xmlns="http://www.topografix.com/GPX/1/1">${pins.join("")}${spots.join("")}${trk(AREA.routes, f => `Walk-in Pin ${f.properties.rank}`)}</gpx>`;

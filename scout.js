@@ -197,8 +197,11 @@ async function gather(g, lat, lon, tell) {
   return { dem, evt, evh, loss, roads, buildings, missing };
 }
 
+const hogTalk = t => t.replace("modeled deer travel", "modeled hog travel").replace("bump bedded deer", "bump bedded hogs").replace("steep rock pushes deer to the breaks", "steep rock pushes hogs around it").replace("deer stage in the woods before dark", "hogs come out to root near dark");
+
 // ------------------------------------------------------------------ model
 function analyze(g, inp, req, evtMap, seasonYear) {
+  const hog = req.animal === "hog", turkey = req.animal === "turkey";  // anything else is deer
   const n = g.n, N = n * n, { dem, evt, evh, loss } = inp, arr = f => { const o = new Float32Array(N); for (let i = 0; i < N; i++) o[i] = f(i); return o; }, bit = f => { const o = new Uint8Array(N); for (let i = 0; i < N; i++) o[i] = f(i) ? 1 : 0; return o; };
   const code = new Map(); for (const [k, vs] of Object.entries(evtMap)) for (const v of vs) code.set(v, k);
   const cls = Array.from(evt, v => code.get(v) || "other"), H = arr(i => evh[i] > 100 && evh[i] < 200 ? evh[i] - 100 : 0);
@@ -232,12 +235,16 @@ function analyze(g, inp, req, evtMap, seasonYear) {
   const cover = arr(i => { if (is(i, "water", "developed", "ag", "grass")) return 0; let v = 0;
     if (young[i]) v = 1 - Math.abs(age[i] - 7) / 12; if (thickPine[i]) v = Math.max(v, .85); if (is(i, "plantation", "pine", "mixed")) v = Math.max(v, .55);
     if (is(i, "shrub", "riparian")) v = Math.max(v, .6); if (is(i, "oak", "mesic_hw")) v = Math.max(v, .25); return v; });
-  const bed = arr(i => { const lee = clip(Math.cos((aspect[i] - 150) * Math.PI / 180) * .5 + .5, 0, 1), up = clip((tBig[i] + 5) / 40, 0, 1), w = clip(1 - Math.abs(slope[i] - 12) / 25, 0, 1);
+  const dCreek = distTo(creek, n), wet = i => is(i, "riparian") ? 1 : clip(1 - dCreek[i] / 150, 0, 1);
+  if (hog) for (let i = 0; i < N; i++) if (is(i, "riparian")) cover[i] = Math.max(cover[i], .85);  // wet tangles are where hogs lay up
+  const bed = hog ? arr(i => cover[i] * (.4 + .4 * wet(i) + .2 * clip(.5 - tBig[i] / 20, 0, 1)) * (.35 + .65 * quiet(i))) : arr(i => { const lee = clip(Math.cos((aspect[i] - 150) * Math.PI / 180) * .5 + .5, 0, 1), up = clip((tBig[i] + 5) / 40, 0, 1), w = clip(1 - Math.abs(slope[i] - 12) / 25, 0, 1);
     let t = .45 * up + .3 * lee + .25 * w; if (bench[i] || ridge[i]) t = Math.max(t, .85); return cover[i] * (.55 + .45 * t) * (.35 + .65 * quiet(i)); });
-  const food = arr(i => { if (is(i, "water", "developed")) return 0; let v = 0; if (oak[i]) v = slope[i] < 12 ? .75 : .55; if (is(i, "mesic_hw")) v = Math.max(v, .35); if (age[i] < 4) v = Math.max(v, .8); if (!field[i] && dField[i] < 60) v = Math.max(v, .8); if (field[i]) v = Math.max(v, .6); return v; });
+  const food = hog ? arr(i => is(i, "water", "developed") ? 0 : is(i, "ag") ? 1 : field[i] ? .7 : dField[i] < 40 ? .75 : oak[i] ? (slope[i] < 8 ? .8 : .5) : is(i, "riparian") ? .6 : is(i, "mesic_hw") ? .45 : 0) : arr(i => { if (is(i, "water", "developed")) return 0; let v = 0; if (oak[i]) v = slope[i] < 12 ? .75 : .55; if (is(i, "mesic_hw")) v = Math.max(v, .35); if (age[i] < 4) v = Math.max(v, .8); if (!field[i] && dField[i] < 60) v = Math.max(v, .8); if (field[i]) v = Math.max(v, .6); return v; });
+
+  if (turkey) return turkeySits();
 
   // deer movement: simulated bedding-to-food trips
-  const base = arr(i => { let r = 1 + (slope[i] / 22) ** 2; if (bluff[i]) r = 60; r *= 1 - .35 * cover[i]; if (field[i]) r *= 2.5; if (is(i, "developed")) r *= 15; if (creek[i]) r += 1.5; if (local[i]) r += 2; if (paved[i]) r += 12; if (house[i]) r += 40; if (water[i]) return Infinity; return bench[i] || saddle[i] ? r * .7 : r; });
+  const base = hog ? arr(i => { let r = 1 + (slope[i] / 15) ** 2; if (bluff[i]) r = 60; r *= 1 - .35 * cover[i]; if (dCreek[i] <= 40) r *= .6; if (field[i]) r *= 2.2; if (is(i, "developed")) r *= 15; if (local[i]) r += 2; if (paved[i]) r += 12; if (house[i]) r += 40; return water[i] ? Infinity : r; }) : arr(i => { let r = 1 + (slope[i] / 22) ** 2; if (bluff[i]) r = 60; r *= 1 - .35 * cover[i]; if (field[i]) r *= 2.5; if (is(i, "developed")) r *= 15; if (creek[i]) r += 1.5; if (local[i]) r += 2; if (paved[i]) r += 12; if (house[i]) r += 40; if (water[i]) return Infinity; return bench[i] || saddle[i] ? r * .7 : r; });
   let foodSrc = []; for (let i = 0; i < N; i++) if (food[i] >= .7 && isFinite(base[i])) foodSrc.push(i);
   if (foodSrc.length < 50) { const t = pctl(food, 92); foodSrc = []; for (let i = 0; i < N; i++) if (food[i] > 0 && food[i] >= t && isFinite(base[i])) foodSrc.push(i); }
   let cut = .45, weak = false; const nb = () => bed.reduce((s, v, i) => s + (v >= cut && isFinite(base[i]) ? 1 : 0), 0);
@@ -282,7 +289,7 @@ function analyze(g, inp, req, evtMap, seasonYear) {
   const coverage = norm(gauss(move, n, px(45)), ok, 5, 99.9).map(v => .04 + .96 * v);
   const view = gauss(arr(i => field[i] ? .6 : thickPine[i] ? .3 : young[i] ? .2 : is(i, "oak", "mesic_hw") && H[i] >= 15 ? .75 : .45), n, px(40));
   const near = gauss(bed, n, px(30)), b80 = gauss(bed, n, px(80)), b220 = gauss(bed, n, px(220)), staging = norm(arr(i => b220[i] - .3 * b80[i]), ok, 2, 98);
-  const land = distTo(bit(i => saddle[i] || bench[i]), n);
+  const land = hog ? dCreek : distTo(bit(i => saddle[i] || bench[i]), n);
   const score = arr(i => !ok[i] ? 0 : coverage[i] ** .45 * (1 - Math.exp(-dPeople[i] / 150)) ** .25 * view[i] ** .15 * (.5 + .5 * staging[i]) ** .15 * (land[i] <= 80 ? 1.12 : 1) * (1 - .6 * clip((near[i] - .55) / .3, 0, 1)));
 
   // pick stands
@@ -313,8 +320,8 @@ function analyze(g, inp, req, evtMap, seasonYear) {
   const describe = (i, rank) => {
     const reasons = [], cautions = []; let q, mx = 0, oaks = 0, all = 0; around(i, 90, j => { mx = Math.max(mx, move[j]); }); around(i, 110, j => { all++; oaks += oak[j]; });
     if (trips && mx > 0 && mx >= m97) reasons.push("Heaviest modeled deer travel on this property: routes between bedding, food and cover converge here"); else if (trips && mx > 0 && mx >= m85) reasons.push("Strong modeled deer travel through here");
-    if (nearest(i, saddle, 80)) reasons.push("Saddle in the ridge within 90 yd: a natural crossing point");
-    if (nearest(i, bench, 80)) reasons.push("Side-hill bench within 90 yd: deer trails follow benches");
+    if (!hog && nearest(i, saddle, 80)) reasons.push("Saddle in the ridge within 90 yd: a natural crossing point");
+    if (!hog && nearest(i, bench, 80)) reasons.push("Side-hill bench within 90 yd: deer trails follow benches");
     if (q = nearest(i, bluff, 150)) reasons.push(`Bluff line ${yd(q.d)} ${b8(q.a)}: steep rock pushes deer to the breaks`);
     if (q = nearest(i, young, 350)) reasons.push(`Thick regrowth (cleared ~${2000 + loss[q.j]}) ${q.d < 12 ? "right here" : yd(q.d) + " " + b8(q.a)}: likely bedding`);
     else if (q = nearest(i, thickPine, 300)) reasons.push(`Young or short pines ${q.d < 12 ? "right here" : yd(q.d) + " " + b8(q.a)}: likely bedding cover`);
@@ -335,6 +342,7 @@ function analyze(g, inp, req, evtMap, seasonYear) {
       shot = { start: Math.round(start), end: Math.round(start + width) % 360, width, center: Math.round(start + width / 2) % 360, dir: width > 22.5 ? `${b16(start + 11.25)}–${b16(start + width - 11.25)}` : b16(start + width / 2), dist_yd: Math.round((sw ? sd / sw : 60) * M2YD / 5) * 5, warn: uniq }; cautions.push(...uniq); }
     if (near[i] > .64) cautions.push("Heavy cover right at the stand: slip in quietly or you'll bump bedded deer");
     const [la, lo] = g.ll((i / n) | 0, i % n);
+    if (hog) { for (const list of [reasons, cautions]) list.forEach((t, k) => { list[k] = hogTalk(t); }); if (is(i, "riparian") || dCreek[i] < 60) reasons.push("Wet ground close by: check for wallows, mud-rubbed trees and fresh rooting"); }
     return { type: "Feature", geometry: { type: "Point", coordinates: [+lo.toFixed(6), +la.toFixed(6)] }, properties: { rank, score: +score[i].toFixed(3), walk_mi: null, private: true, approach: bd == null ? null : b8(bd + 180),
       best_wind: bd == null ? [] : [b8(bd - 45), b8(bd), b8(bd + 45)], bedding_dir: bd == null ? null : b8(bd), bed_deg: bd == null ? null : Math.round(bd), bed_uphill: hill, thermal, reasons, cautions, elev_ft: Math.round(dem[i] * 3.281), shot } };
   };
@@ -346,8 +354,8 @@ function analyze(g, inp, req, evtMap, seasonYear) {
     const start = (lo * 22.5 + 360) % 360, width = (hi - lo + 1) * 22.5, inC = a => ((a - start) % 360 + 360) % 360 <= width; let sw = 0, sd = 0; for (const v of vis) if (inC(v[2])) { sw += v[0]; sd += v[0] * v[1]; }
     const warn = [], hit = (mask, label) => { let b = null; around(i, 550, (j, d, a) => { if (mask[j] && inC(a) && (b == null || d < b)) b = d; }); if (b != null && !warn.some(w => w.startsWith(label.split(" ")[0]))) warn.push(`${label} ${yd(b)} out in the shot direction`); };
     if (req.polys && !req.approx) hit(notIn, "Property line"); hit(house, "House or building"); hit(paved, "Road"); hit(local, "Road");
-    const reasons = [`Long view: about ${Math.round(ac * acre)} acres of open ground in sight within 300 yd`, `Deer likely step out ${outs.map(o => `${yd(o[1])} ${b8(o[2])}`).join(", ")}`], [la, loo] = g.ll((i / n) | 0, i % n);
-    return { type: "Feature", geometry: { type: "Point", coordinates: [+loo.toFixed(6), +la.toFixed(6)] }, properties: { kind: "view", score: +(q * .95 * (top || 1)).toFixed(3), walk_mi: null, private: true, approach: dir == null ? null : b8(dir + 180), best_wind: dir == null ? [] : [b8(dir - 45), b8(dir), b8(dir + 45)], bedding_dir: dir == null ? null : b8(dir), bed_deg: dir == null ? null : Math.round(dir), bed_uphill: "level", thermal: "Best as a raised box in the last hour of light, when deer step out to feed.", reasons, cautions: [...warn], elev_ft: Math.round(dem[i] * 3.281),
+    const reasons = [`Long view: about ${Math.round(ac * acre)} acres of open ground in sight within 300 yd`, `${hog ? "Hogs" : "Deer"} likely step out ${outs.map(o => `${yd(o[1])} ${b8(o[2])}`).join(", ")}`], [la, loo] = g.ll((i / n) | 0, i % n);
+    return { type: "Feature", geometry: { type: "Point", coordinates: [+loo.toFixed(6), +la.toFixed(6)] }, properties: { kind: "view", score: +(q * .95 * (top || 1)).toFixed(3), walk_mi: null, private: true, approach: dir == null ? null : b8(dir + 180), best_wind: dir == null ? [] : [b8(dir - 45), b8(dir), b8(dir + 45)], bedding_dir: dir == null ? null : b8(dir), bed_deg: dir == null ? null : Math.round(dir), bed_uphill: "level", thermal: hog ? "Best right at last light. Hogs feed mostly at night." : "Best as a raised box in the last hour of light, when deer step out to feed.", reasons, cautions: [...warn], elev_ft: Math.round(dem[i] * 3.281),
       shot: { start: Math.round(start), end: Math.round(start + width) % 360, width, center: Math.round(start + width / 2) % 360, dir: width > 22.5 ? `${b16(start + 11.25)}–${b16(start + width - 11.25)}` : b16(start + width / 2), dist_yd: Math.round((sw ? sd / sw : 150) * M2YD / 5) * 5, range_m: RANGE, warn } } };
   };
   const feats = [...pins.map(i => describe(i, 0)), ...views.map(v => describeView(...v))].sort((p, q) => q.properties.score - p.properties.score);
@@ -355,6 +363,54 @@ function analyze(g, inp, req, evtMap, seasonYear) {
   const any = bit(() => 1), sp97 = pctl(spill.filter(v => v > 0), 97) || 1, mvn = norm(move, any, 60, 99.8);
   return { n, feats, acres: Math.round(acres), usable: Math.round(usable), weak: weak || !trips, mix: Object.fromEntries(Object.entries(mix).map(([k, v]) => [k, Math.round(100 * v / Math.max(1, count(inside)))])),
     layers: { score: norm(score, ok, 30, 99.7), movement: arr(i => Math.max(mvn[i], clip(spill[i] / sp97, 0, 1) * .8)), bedding: bed }, ok, debug: { slope, tBig, bed, food, move, cls, spill, views, okV } };
+
+  // ---------------------------------------------------------------- spring turkey
+  // Roost in big timber near water or high ground, fly down at first light, walk open routes to strut zones.
+  // Hunted by calling at shotgun range, so a setup needs to be near that route and hidden, not long-range.
+  function turkeySits() {
+    const around = (i, rad, fn) => { const y = (i / n) | 0, x = i % n, k = Math.ceil(px(rad)); for (let r = Math.max(0, y - k); r <= Math.min(n - 1, y + k); r++) for (let c = Math.max(0, x - k); c <= Math.min(n - 1, x + k); c++) { const d = Math.hypot(r - y, c - x) * CELL; if (d <= rad) fn(r * n + c, d, (Math.atan2(c - x, y - r) * 180 / Math.PI + 360) % 360); } };
+    const nearest = (i, mask, rad) => { let b = null; around(i, rad, (j, d, a) => { if (mask[j] && (!b || d < b.d)) b = { d, a, j }; }); return b; };
+    const thick = bit(i => young[i] || thickPine[i] || is(i, "shrub")), big = i => H[i] >= 16 ? is(i, "oak", "mesic_hw", "riparian") ? 1 : is(i, "pine", "mixed") ? .85 : is(i, "plantation") ? .65 : 0 : 0;
+    const openBig = distTo(bit(i => field[i] || age[i] < 3), n);
+    const roost = arr(i => big(i) * (.45 + .3 * clip(1 - dCreek[i] / 200, 0, 1) + .25 * clip((tBig[i] + (slope[i] > 8 ? 10 : 0)) / 25, 0, 1)) * (.25 + .75 * clip((dPeople[i] - 80) / 250, 0, 1)) * (openBig[i] < 500 ? 1 : .7));
+    const strut = arr(i => is(i, "water", "developed") ? 0 : field[i] ? (dWoods[i] <= 120 ? 1 : .3) : age[i] < 3 ? .6 : oak[i] && slope[i] < 12 ? .45 : 0);
+    const cost = arr(i => { let r = 1 + (slope[i] / 30) ** 2; if (bluff[i]) r = 40; if (thick[i]) r *= 3; else if (!field[i] && H[i] >= 15) r *= .9; if (ridge[i] || saddle[i] || bench[i]) r *= .8; if (is(i, "developed")) r *= 10; if (creek[i]) r += 5; if (local[i]) r += 1; if (paved[i]) r += 8; if (house[i]) r += 40; return water[i] ? Infinity : r; });
+    const pos = roost.filter(v => v > 0), coreT = Math.max(.3, pctl(pos, 80)), core = bit(i => roost[i] >= coreT), dRoost = distTo(core, n);
+    let goal = []; for (let i = 0; i < N; i++) if (strut[i] >= .9 && dWoods[i] >= 16 && isFinite(cost[i])) goal.push(i);
+    const woodsOnly = goal.length < 60; if (woodsOnly) { goal = []; for (let i = 0; i < N; i++) if (strut[i] >= .45 && (ridge[i] || slope[i] < 6) && dRoost[i] > 120 && isFinite(cost[i])) goal.push(i); }
+    const cw = new Float64Array(N), dens = new Float32Array(N), rand = rng(11); let tot = 0, trips = 0; for (let i = 0; i < N; i++) cw[i] = tot += core[i] && isFinite(cost[i]) ? roost[i] : 0;
+    if (tot && goal.length) for (let run = 0; run < 5; run++) { const noise = gauss(arr(() => Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand())), n, 6), sd = Math.sqrt(noise.reduce((q, v) => q + v * v, 0) / N) || 1;
+      const { cum, from } = dijkstra(arr(i => cost[i] * Math.exp(.35 * noise[i] / sd)), n, goal, 260);
+      for (let k = 0; k < 900; k++) { const u = rand() * tot; let lo = 0, hi = N - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (cw[m] > u) hi = m; else lo = m + 1; } if (!isFinite(cum[lo])) continue; trips++; for (let j = lo; j >= 0; j = from[j]) dens[j]++; } }
+    const move = gauss(dens.map(Math.log1p), n, px(16)), margin = req.polys && !req.approx ? 37 : 0;
+    const ok = bit(i => inside[i] && dOut[i] >= margin && !water[i] && !is(i, "developed") && !bluff[i] && dRoad[i] >= 46 && dHouse[i] >= 137 && !(field[i] && dWoods[i] > 10));
+    const acre = CELL * CELL / 4046.86, count = a => a.reduce((q, v) => q + v, 0), acres = count(inside) * acre, usable = count(ok) * acre, cov = norm(gauss(move, n, px(18)), ok, 5, 99.9), avg = gauss(dem, n, px(100));
+    const sight = gauss(arr(i => thick[i] ? .2 : field[i] ? .95 : oak[i] ? .8 : H[i] >= 15 ? .65 : .4), n, px(20));
+    const score = arr(i => !ok[i] ? 0 : (.04 + .96 * cov[i]) ** .45 * sight[i] ** .3 * (1 - Math.exp(-dPeople[i] / 120)) ** .15 * (dRoost[i] < 90 ? .03 + .97 * (dRoost[i] / 90) ** 3 : dRoost[i] <= 230 ? 1 : .85) * clip(1 + (dem[i] - avg[i]) / 30, .75, 1.1));
+    const want = clip(Math.round(acres / 30) + 2, 3, 8), sp = px(acres < 60 ? 110 : 180), left = Float32Array.from(score), pins = []; let top = 0;
+    while (pins.length < want) { let b = 0; for (let i = 1; i < N; i++) if (left[i] > left[b]) b = i; if (!pins.length) top = left[b]; if (!top || !(left[b] > .3 * top)) break; pins.push(b); around(b, sp * CELL, j => { left[j] = 0; }); }
+    const m90 = pctl(move.filter((v, i) => ok[i]), 90), strutM = bit(i => strut[i] >= .9 && dWoods[i] >= 8);
+    const feats = pins.map((i, k) => {
+      const reasons = [], cautions = [], r = nearest(i, core, 800), dawn = !!r && r.d <= 260; let q, mx = 0; around(i, 40, j => { mx = Math.max(mx, move[j]); });
+      if (r) reasons.push(`Likely roost ${yd(r.d)} ${b8(r.a)}: big timber${dCreek[r.j] < 120 ? " near water" : tBig[r.j] > 8 ? " on high ground" : ""}`);
+      if (trips && mx >= m90 && mx > 0) reasons.push("On a likely morning route from the roost to open ground");
+      if (q = nearest(i, strutM, 250)) reasons.push(q.d < 20 ? "Strut zone right here: open ground where gobblers show off" : `Strut zone ${yd(q.d)} ${b8(q.a)}: open ground where gobblers show off`); else if (oak[i]) reasons.push("Open hardwoods: room to strut and scratch for acorns");
+      if (dem[i] - avg[i] > 2.5) reasons.push("Higher than the ground around it: gobblers come uphill to a call more readily");
+      if (r) { const y = (i / n) | 0, x = i % n, Y = (r.j / n) | 0, X = r.j % n, m = Math.max(Math.abs(Y - y), Math.abs(X - x)); for (let t = 1; t < m; t++) if (creek[Math.round(y + (Y - y) * t / m) * n + Math.round(x + (X - x) * t / m)]) { cautions.push("Creek between you and the roost: gobblers often hang up there"); break; } }
+      if (r && r.d < 130) cautions.push("Close to the roost: be in well before daylight, or you'll bump them off the limb");
+      const sec = new Float64Array(16); around(i, 45, (j, d, a) => { if (d >= 8) sec[Math.floor(a / 22.5) % 16] += move[j] ** 2; }); const pk = sec.indexOf(Math.max(...sec)); let lo = pk, hi = pk; const S = z => sec[(z + 32) % 16]; while (hi - lo < 5 && S(lo - 1) >= .6 * sec[pk]) lo--; while (hi - lo < 5 && S(hi + 1) >= .6 * sec[pk]) hi++;
+      let shot = null; if (sec[pk] > 0) { const start = (lo * 22.5 + 360) % 360, width = (hi - lo + 1) * 22.5, warn = [], hit = (mask, label) => { let b = null; around(i, 180, (j, d, a) => { if (mask[j] && ((a - start) % 360 + 360) % 360 <= width && (b == null || d < b)) b = d; }); if (b != null && !warn.some(w => w.startsWith(label.split(" ")[0]))) warn.push(`${label} ${yd(b)} out in the shot direction`); };
+        if (req.polys && !req.approx) hit(bit(j => !inside[j]), "Property line"); hit(house, "House or building"); hit(paved, "Road"); hit(local, "Road");
+        shot = { start: Math.round(start), end: Math.round(start + width) % 360, width, center: Math.round(start + width / 2) % 360, dir: width > 22.5 ? `${b16(start + 11.25)}\u2013${b16(start + width - 11.25)}` : b16(start + width / 2), dist_yd: 30, range_m: 37, warn }; cautions.push(...warn); }
+      const [la, lon] = g.ll((i / n) | 0, i % n);
+      return { type: "Feature", geometry: { type: "Point", coordinates: [+lon.toFixed(6), +la.toFixed(6)] }, properties: { rank: k + 1, animal: "turkey", when: dawn ? "dawn" : "late", score: +score[i].toFixed(3), walk_mi: null, private: true, approach: r ? b8(r.a + 180) : null, best_wind: [], bedding_dir: r ? b8(r.a) : null, bed_deg: null, bed_uphill: null,
+        thermal: dawn ? "Fly-down setup: be sitting before daylight, back against a wide tree." : "Mid-morning setup: good once hens leave and gobblers go looking.", reasons, cautions, elev_ft: Math.round(dem[i] * 3.281), shot } };
+    });
+    const mix = { woods: 0, pine: 0, field: 0, other: 0 }; for (let i = 0; i < N; i++) if (inside[i]) mix[is(i, "oak", "mesic_hw", "riparian") ? "woods" : is(i, "pine", "plantation", "mixed") ? "pine" : field[i] ? "field" : "other"]++;
+    const any = bit(() => 1);
+    return { n, feats, acres: Math.round(acres), usable: Math.round(usable), weak: !trips, mix: Object.fromEntries(Object.entries(mix).map(([k, v]) => [k, Math.round(100 * v / Math.max(1, count(inside)))])),
+      layers: { score: norm(score, ok, 30, 99.7), movement: norm(move, any, 60, 99.8), bedding: arr(i => core[i] ? .5 + .3 * clip((roost[i] - coreT) / (1 - coreT), 0, 1) : .2 * roost[i]) }, ok, debug: { roost, strut, move, cls } };
+  }
 }
 
 // ------------------------------------------------------------------ worker entry
